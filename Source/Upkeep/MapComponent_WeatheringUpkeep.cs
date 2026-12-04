@@ -1,0 +1,307 @@
+using System;
+using System.Collections.Generic;
+using RimWorld;
+using RimWorld.Planet;
+using Verse;
+using Verse.AI;
+using Weathering.Core;
+using Weathering.Render;
+using Weathering.Sources;
+
+namespace Weathering.Upkeep
+{
+    internal sealed class MapComponent_WeatheringUpkeep : MapComponent
+    {
+        private readonly CleanLedger ledger = new CleanLedger();
+        private readonly ShipLedger ship = new ShipLedger();
+        private readonly CleanLedger bridges = new CleanLedger();
+        private Dictionary<int, int> saved, savedOrigins, savedLandings, savedBridges;
+        private bool listening;
+
+        private static object flight;
+
+        internal static int LastNoted = -1, LastNotedTick = -1, LastTaken, LastTakenTick = -1, Despawns, Spawns;
+        internal static string LastFailure = "none";
+
+        internal bool Listening
+        {
+            get { return listening; }
+        }
+
+        private static Dictionary<int, int> InFlight()
+        {
+            GameComponent_WeatheringUpkeep kept = GameComponent_WeatheringUpkeep.Now;
+            return kept != null ? kept.InFlight : null;
+        }
+        private static MapComponent_WeatheringUpkeep last;
+
+        public MapComponent_WeatheringUpkeep(Map map) : base(map)
+        {
+        }
+
+        internal int Count
+        {
+            get { return ledger.Count; }
+        }
+
+        internal int BridgeCount
+        {
+            get { return bridges.Count; }
+        }
+
+        internal static int BridgeLaidTick(Map map, IntVec3 cell)
+        {
+            MapComponent_WeatheringUpkeep component = For(map);
+            return component != null && component.bridges.Count > 0 ? component.bridges.TickOf(map.cellIndices.CellToIndex(cell)) : -1;
+        }
+
+        private void OnTerrainChanged(IntVec3 cell)
+        {
+            try
+            {
+                if (map == null || !cell.InBounds(map)) return;
+                TerrainDef foundation = map.terrainGrid.FoundationAt(cell);
+                int index = map.cellIndices.CellToIndex(cell);
+                if (foundation != null && foundation.bridge)
+                {
+                    if (bridges.TickOf(index) < 0) bridges.Set(index, Find.TickManager.TicksGame);
+                }
+                else
+                {
+                    if (bridges.Count > 0) bridges.Remove(index);
+                    DesignationDef order = UpkeepDefs.BridgeDesignation;
+                    if (order != null && map.designationManager != null) map.designationManager.TryRemoveDesignation(cell, order);
+                }
+            }
+            catch (Exception e)
+            {
+                Log.ErrorOnce("[Weathering] Noting a bridge failed. Its age counts from when the map was made: " + e, 0x57580703);
+            }
+        }
+
+        internal int ShipCount
+        {
+            get { return ship.Count; }
+        }
+
+        internal static int ShipOrigin(Building building)
+        {
+            MapComponent_WeatheringUpkeep component = For(building.Map);
+            return component != null && component.ship.Count > 0 ? component.ship.OriginOf(building.thingIDNumber, building.spawnedTick) : ShipLedger.None;
+        }
+
+        internal static int ShipLanded(Building building)
+        {
+            MapComponent_WeatheringUpkeep component = For(building.Map);
+            return component != null && component.ship.Count > 0 ? component.ship.LandedOf(building.thingIDNumber, building.spawnedTick) : ShipLedger.None;
+        }
+
+        public override void FinalizeInit()
+        {
+            if (listening || map == null || map.events == null) return;
+            map.events.BuildingDespawned += OnDespawned;
+            map.events.BuildingSpawned += OnSpawned;
+            map.events.TerrainChanged += OnTerrainChanged;
+            listening = true;
+        }
+
+        private void OnDespawned(Building building)
+        {
+            if (building == null || !building.BeingTransportedOnGravship) return;
+            Despawns++;
+            try
+            {
+                Gravship taking = Find.CurrentGravship;
+                Dictionary<int, int> inFlight = InFlight();
+                if (taking == null || inFlight == null || ReferenceEquals(flight, taking)) return;
+                flight = taking;
+                inFlight.Clear();
+                MapFacts facts = MapFacts.Read(map);
+                foreach (Thing thing in taking.Things)
+                {
+                    var aboard = thing as Building;
+                    if (aboard != null) inFlight[aboard.thingIDNumber] = OriginNow(aboard, facts, aboard == building);
+                }
+                LastNoted = inFlight.Count;
+                LastNotedTick = Find.TickManager.TicksGame;
+                LastTaken = 0;
+            }
+            catch (Exception e)
+            {
+                LastFailure = e.ToString();
+                Log.ErrorOnce("[Weathering] Noting the age of a gravship's buildings at takeoff failed. They count as new after landing: " + e, 0x57580701);
+            }
+        }
+
+        private void OnSpawned(Building building)
+        {
+            if (building == null || !GravshipPlacementUtility.placingGravship) return;
+            Spawns++;
+            Dictionary<int, int> inFlight = InFlight();
+            int origin;
+            if (inFlight == null || !inFlight.TryGetValue(building.thingIDNumber, out origin)) return;
+            Arrived(building, origin);
+            inFlight.Remove(building.thingIDNumber);
+            LastTaken++;
+            LastTakenTick = Find.TickManager.TicksGame;
+        }
+
+        internal static int OriginNow(Building building, MapFacts facts, bool justLeft)
+        {
+            int tick;
+            if (justLeft && MapFacts.ShipOrigin != null && MapFacts.ShipOrigin(building) == ShipLedger.None)
+            {
+                tick = facts.KnownOrEstimatedTick(building);
+                Func<Building, int> restored = MapFacts.RestoredTick;
+                int at = restored != null ? restored(building) : -1;
+                tick = CleanLedger.Later(tick, at);
+                if (tick <= facts.generationTick && at < 0) tick = ShipLedger.Ancient;
+                return tick;
+            }
+            tick = facts.SpawnTick(building);
+            return facts.PlacedWithMap(building, tick) ? ShipLedger.Ancient : tick;
+        }
+
+        internal void Arrived(Building building, int origin)
+        {
+            ship.Set(building.thingIDNumber, origin, Find.TickManager.TicksGame);
+        }
+
+        internal static MapComponent_WeatheringUpkeep For(Map map)
+        {
+            if (map == null) return null;
+            MapComponent_WeatheringUpkeep known = last;
+            if (known != null && known.map == map) return known;
+            known = map.GetComponent<MapComponent_WeatheringUpkeep>();
+            last = known;
+            return known;
+        }
+
+        internal static int RestoredTick(Building building)
+        {
+            MapComponent_WeatheringUpkeep component = For(building.Map);
+            return component != null ? component.ledger.TickOf(building.thingIDNumber) : -1;
+        }
+
+        internal static Action<Building> Restored;
+        internal static Action<Map> EachFrame;
+
+        internal void Restore(Building building)
+        {
+            ledger.Set(building.thingIDNumber, Find.TickManager.TicksGame);
+            MapDrawLayer_WeatheringDriver driver = MapDrawLayer_WeatheringDriver.For(map);
+            if (driver != null) driver.Restored(building);
+            Action<Building> restored = Restored;
+            if (restored != null) restored(building);
+        }
+
+        public override void MapComponentUpdate()
+        {
+            if (map != Find.CurrentMap) return;
+            RestoreGizmo.Keep();
+            Action<Map> each = EachFrame;
+            if (each == null) return;
+            try
+            {
+                each(map);
+            }
+            catch (Exception e)
+            {
+                Log.ErrorOnce("[Weathering] The per-frame step of the effects failed: " + e, 0x57580530);
+            }
+        }
+
+        internal void RestoreBridge(IntVec3 cell)
+        {
+            if (map == null || !cell.InBounds(map)) return;
+            TerrainDef foundation = map.terrainGrid.FoundationAt(cell);
+            if (foundation == null || !foundation.bridge) return;
+            bridges.Set(map.cellIndices.CellToIndex(cell), Find.TickManager.TicksGame);
+            MapDrawLayer_WeatheringDriver driver = MapDrawLayer_WeatheringDriver.For(map);
+            if (driver != null) driver.RestoredAt(cell);
+        }
+
+        public override void MapRemoved()
+        {
+            if (last == this) last = null;
+            if (listening && map != null && map.events != null)
+            {
+                map.events.BuildingDespawned -= OnDespawned;
+                map.events.BuildingSpawned -= OnSpawned;
+                map.events.TerrainChanged -= OnTerrainChanged;
+            }
+            listening = false;
+        }
+
+        private void EndRestoreJobs()
+        {
+            JobDef def = UpkeepDefs.Job;
+            if (def == null) return;
+            WorkGiverDef giver = DefDatabase<WorkGiverDef>.GetNamedSilentFail(UpkeepDefs.Name);
+            try
+            {
+                var pawns = new List<Pawn>(map.mapPawns.AllPawnsSpawned);
+                for (int i = 0; i < pawns.Count; i++)
+                {
+                    Pawn pawn = pawns[i];
+                    if (pawn.jobs == null) continue;
+                    JobQueue queue = pawn.jobs.jobQueue;
+                    if (queue != null)
+                    {
+                        for (int q = queue.Count - 1; q >= 0; q--)
+                            if (queue[q].job != null && queue[q].job.def == def) queue.Extract(queue[q].job);
+                    }
+                    if (giver != null && pawn.mindState != null && pawn.mindState.priorityWork != null && pawn.mindState.priorityWork.WorkGiver == giver)
+                        pawn.mindState.priorityWork.Clear();
+                    if (pawn.CurJobDef == def) pawn.jobs.EndCurrentJob(JobCondition.InterruptForced, false, true);
+                }
+            }
+            catch (Exception e)
+            {
+                Log.ErrorOnce("[Weathering] Ending the restore jobs before saving failed. A save made now should not be loaded without the mod: " + e, 0x57580702);
+            }
+        }
+
+        public override void ExposeData()
+        {
+            if (Scribe.mode == LoadSaveMode.Saving)
+            {
+                EndRestoreJobs();
+                var alive = new HashSet<int>();
+                List<Thing> buildings = map.listerThings.ThingsInGroup(ThingRequestGroup.BuildingArtificial);
+                for (int i = 0; i < buildings.Count; i++) alive.Add(buildings[i].thingIDNumber);
+                saved = ledger.ToSave(alive);
+                ship.ToSave(alive, out savedOrigins, out savedLandings);
+                HashSet<int> lying = null;
+                if (bridges.Count > 0)
+                {
+                    lying = new HashSet<int>();
+                    int cells = map.cellIndices.NumGridCells;
+                    for (int i = 0; i < cells; i++)
+                    {
+                        TerrainDef foundation = map.terrainGrid.FoundationAt(i);
+                        if (foundation != null && foundation.bridge) lying.Add(i);
+                    }
+                }
+                savedBridges = bridges.ToSave(lying);
+            }
+            Scribe_Collections.Look(ref saved, "restoredAt", LookMode.Value, LookMode.Value);
+            Scribe_Collections.Look(ref savedOrigins, "shipOrigin", LookMode.Value, LookMode.Value);
+            Scribe_Collections.Look(ref savedLandings, "shipLanded", LookMode.Value, LookMode.Value);
+            Scribe_Collections.Look(ref savedBridges, "bridgeLaid", LookMode.Value, LookMode.Value);
+            if (Scribe.mode == LoadSaveMode.PostLoadInit)
+            {
+                ledger.Replace(saved);
+                ship.Replace(savedOrigins, savedLandings);
+                bridges.Replace(savedBridges);
+            }
+            if (Scribe.mode == LoadSaveMode.Saving || Scribe.mode == LoadSaveMode.PostLoadInit)
+            {
+                saved = null;
+                savedOrigins = null;
+                savedLandings = null;
+                savedBridges = null;
+            }
+        }
+    }
+}

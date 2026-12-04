@@ -1,0 +1,181 @@
+namespace Weathering.Core
+{
+    internal struct AmountInput
+    {
+        public float ageDays;
+        public bool ancient;
+        public bool shipped;
+        public float landedDays;
+        public Owner owner;
+        public Place place;
+        public float wetness;
+        public float warmth;
+        public float dryness;
+        public float heat;
+        public bool burning;
+        public float rustFactor;
+        public bool material;
+        public float mossFactor;
+        public float grimeFactor;
+        public float dustFactor;
+        public int seed;
+    }
+
+    internal static class AmountModel
+    {
+        internal const float Variation = 0.25f;
+        internal const float IndoorSoilMoss = 0.5f;
+        internal const float IndoorStain = 0.25f;
+        internal const float FactionSkyStainCap = 0.25f;
+        internal const float FactionIndoorStainCap = 0.05f;
+        internal const float FactionSkyGrowthCap = 0.15f;
+        internal const float FactionIndoorGrowthCap = 0f;
+
+        internal static float StainCeiling(Owner owner, Place place)
+        {
+            if (owner != Owner.Faction) return 1f;
+            return place == Place.Sky ? FactionSkyStainCap : FactionIndoorStainCap;
+        }
+
+        internal static float GrowthCeiling(Owner owner, Place place)
+        {
+            if (owner != Owner.Faction) return 1f;
+            return place == Place.Sky ? FactionSkyGrowthCap : FactionIndoorGrowthCap;
+        }
+
+        internal static float MossRate(Owner owner, Place place)
+        {
+            if (owner == Owner.Ruin || place == Place.Sky) return 1f;
+            return place == Place.IndoorSoil ? IndoorSoilMoss : 0f;
+        }
+
+        internal static float StainRate(Owner owner, Place place)
+        {
+            return owner == Owner.Ruin || place == Place.Sky ? 1f : IndoorStain;
+        }
+
+        internal static float DustRate(Owner owner, Place place)
+        {
+            return owner == Owner.Ruin || place == Place.Sky ? 1f : 0f;
+        }
+
+        internal static float SettlementDays(float unit, Tuning tuning)
+        {
+            float low = tuning.settlementDaysMin, high = tuning.settlementDaysMax;
+            if (!(low > 0f)) low = 0f;
+            if (!(high > 0f)) high = 0f;
+            if (high < low)
+            {
+                float swap = low;
+                low = high;
+                high = swap;
+            }
+            return low + (high - low) * Clamp01(unit);
+        }
+
+        internal static Amounts Compute(AmountInput input, Tuning tuning)
+        {
+            if (!tuning.enabled) return default(Amounts);
+
+            float cap = Clamp01(tuning.cap);
+            if (cap <= 0f) return default(Amounts);
+            float vary = 1f - Variation + 2f * Variation * Hash.Unit(input.seed, 900);
+            float stainCeiling = StainCeiling(input.owner, input.place), growthCeiling = GrowthCeiling(input.owner, input.place);
+            float scale = cap * vary;
+
+            float wet = Clamp01(input.wetness);
+            float intact = input.burning ? 0f : 1f;
+
+            AmountInput growing = input;
+            if (input.shipped)
+            {
+                float since = input.landedDays > 0f ? input.landedDays : 0f;
+                growing.ageDays = input.ancient || since < input.ageDays ? since : input.ageDays;
+                growing.ancient = false;
+            }
+            float mossSpeed, mossShare, grimeSpeed, grimeShare, rustSpeed, rustShare, dustSpeed, dustShare;
+            MaterialRule.Split(input.material ? input.mossFactor : 1f, out mossSpeed, out mossShare);
+            MaterialRule.Split(input.material ? input.grimeFactor : 1f, out grimeSpeed, out grimeShare);
+            MaterialRule.Split(input.rustFactor, out rustSpeed, out rustShare);
+            MaterialRule.Split(input.material ? input.dustFactor : 1f, out dustSpeed, out dustShare);
+            float mossBasis = Basis(growing, tuning, MossRate(input.owner, input.place) * mossSpeed, scale, growthCeiling);
+            float stainRate = StainRate(input.owner, input.place);
+            float grimeBasis = Basis(input, tuning, stainRate * grimeSpeed, scale, stainCeiling);
+            float rustBasis = rustShare > 0f ? Basis(input, tuning, stainRate * rustSpeed, scale, stainCeiling) : 0f;
+            float dustBasis = Basis(growing, tuning, DustRate(input.owner, input.place) * dustSpeed, scale, growthCeiling);
+
+            float moss = tuning.moss ? mossBasis * wet * Clamp01(input.warmth) * mossShare * intact * tuning.mossStrength : 0f;
+            float grime = tuning.grime ? grimeBasis * (0.5f + 0.5f * wet) * grimeShare * tuning.grimeStrength : 0f;
+            float rust = tuning.rust ? rustBasis * (0.4f + 0.6f * wet) * rustShare * intact * tuning.rustStrength : 0f;
+            float dust = tuning.dust ? dustBasis * Clamp01(input.dryness) * Clamp01(input.heat) * dustShare * intact * tuning.dustStrength : 0f;
+            return new Amounts(Amounts.FromUnit(moss), Amounts.FromUnit(grime), 0, Amounts.FromUnit(rust), Amounts.FromUnit(dust));
+        }
+
+        private static float Basis(AmountInput input, Tuning tuning, float rate, float scale, float ceiling)
+        {
+            if (!(rate > 0f)) return 0f;
+            float grown = input.ancient ? 1f : AgeCurve(tuning.daysToFull > 0f ? rate * input.ageDays / tuning.daysToFull : 1f);
+            float basis = Clamp01(scale * grown);
+            return basis > ceiling ? ceiling : basis;
+        }
+
+        internal static float AgeCurve(float x)
+        {
+            if (!(x > 0f)) return 0f;
+            if (x >= 1f) return 1f;
+            return x * (2f - x);
+        }
+
+        private static float Clamp01(float value)
+        {
+            if (!(value > 0f)) return 0f;
+            return value > 1f ? 1f : value;
+        }
+    }
+
+    internal static class Climate
+    {
+        internal static void Read(float rainfall, float swampiness, float temperature, bool vacuum,
+            out float wetness, out float warmth, out float dryness, out float heat)
+        {
+            if (vacuum)
+            {
+                wetness = 0f;
+                warmth = 0f;
+                dryness = 0f;
+                heat = 0f;
+                return;
+            }
+            wetness = Wetness(rainfall, swampiness);
+            warmth = Warmth(temperature);
+            dryness = Dryness(rainfall);
+            heat = Heat(temperature);
+        }
+
+        internal static float Wetness(float rainfall, float swampiness)
+        {
+            return Clamp01((rainfall - 300f) / 1500f + 0.25f * Clamp01(swampiness));
+        }
+
+        internal static float Dryness(float rainfall)
+        {
+            return Clamp01((700f - rainfall) / 400f);
+        }
+
+        internal static float Heat(float temperature)
+        {
+            return Clamp01(temperature / 15f);
+        }
+
+        internal static float Warmth(float temperature)
+        {
+            return Clamp01((temperature + 10f) / 18f) * Clamp01((50f - temperature) / 15f);
+        }
+
+        private static float Clamp01(float value)
+        {
+            if (!(value > 0f)) return 0f;
+            return value > 1f ? 1f : value;
+        }
+    }
+}

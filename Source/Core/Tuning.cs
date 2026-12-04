@@ -1,0 +1,49 @@
+namespace Weathering.Core
+{
+    internal sealed class Tuning
+    {
+        internal static Tuning Current = new Tuning();
+        internal static int Version;
+
+        public float[] stampMossColor = { 0.31f, 0.41f, 0.19f, 0.96f };
+        public float[] stampGrimeColor = { 0.10f, 0.08f, 0.06f, 0.42f };
+        public float[] stampRustColor = { 0.50f, 0.27f, 0.13f, 0.88f };
+        public float[] stampSootColor = { 0.06f, 0.055f, 0.05f, 0.72f };
+        public float[] stampDustColor = { 0.74f, 0.65f, 0.48f, 0.62f };
+
+        public float rustBlend = 0.22f;
+
+        public bool enabled = true;
+        public bool moss = true;
+        public bool grime = true;
+        public bool soot = true;
+        public bool rust = true;
+        public bool dust = true;
+        public float mossStrength = 1f;
+        public float grimeStrength = 1f;
+        public float sootStrength = 1f;
+        public float rustStrength = 1f;
+        public float dustStrength = 1f;
+
+        public float[] materialMoss = (float[])MaterialRule.DefaultMoss.Clone();
+        public float[] materialGrime = (float[])MaterialRule.DefaultGrime.Clone();
+        public float[] materialDust = (float[])MaterialRule.DefaultDust.Clone();
+        public float materialRust = MaterialRule.DefaultRust;
+
+        public float cap = 1f;
+        public float settlementDaysMin = 30f;
+        public float settlementDaysMax = 120f;
+
+        public float updateDays = 15f;
+
+        public float daysToFull = 120f;
+
+        public int cacheCapMb = 128;
+
+        internal static void Set(Tuning next)
+        {
+            Current = next;
+            Version++;
+        }
+    }
+}

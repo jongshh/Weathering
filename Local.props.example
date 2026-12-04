@@ -1,0 +1,7 @@
+<Project>
+  <PropertyGroup>
+    <!-- Folder that holds Assembly-CSharp.dll, UnityStubs.dll and Waylith.dll (RimWorld 1.7).
+         Tools/Setup-Env.ps1 writes Local.props pointing at the isolated copy in .runtime/Game. -->
+    <GameManaged>C:/path/to/Weathering/.runtime/Game</GameManaged>
+  </PropertyGroup>
+</Project>

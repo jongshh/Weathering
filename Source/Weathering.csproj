@@ -1,0 +1,136 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../Local.props" Condition="Exists('../Local.props')" />
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>Weathering</AssemblyName>
+    <RootNamespace>Weathering</RootNamespace>
+    <Version>1.0.0</Version>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <InformationalVersion>1.0.0</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <Deterministic>true</Deterministic>
+    <DebugType>none</DebugType>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <EnableNETAnalyzers>false</EnableNETAnalyzers>
+    <OutputPath>../artifacts/build/$(Configuration)/</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
+    <DefineConstants>$(DefineConstants);WEATHERING_DEV</DefineConstants>
+    <Optimize>true</Optimize>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(Configuration)' != 'Debug'">
+    <Compile Remove="Dev/**" />
+  </ItemGroup>
+  <UsingTask TaskName="MarkForFullOptimisation" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <File ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System" />
+      <Using Namespace="System.IO" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        byte[] b = System.IO.File.ReadAllBytes(File);
+        Func<int, uint> u32 = at => BitConverter.ToUInt32(b, at);
+        Func<int, int> u16 = at => BitConverter.ToUInt16(b, at);
+        int pe = (int)u32(0x3C);
+        if (u32(pe) != 0x00004550) { Log.LogError("MarkForFullOptimisation: " + File + " is not a PE file."); return false; }
+        int coff = pe + 4;
+        int sections = u16(coff + 2);
+        int optional = coff + 20;
+        int sectionTable = optional + u16(coff + 16);
+        int directories = optional + (u16(optional) == 0x20B ? 112 : 96);
+        Func<uint, int> offsetOf = rva =>
+        {
+            for (int i = 0; i < sections; i++)
+            {
+                int row = sectionTable + i * 40;
+                uint size = Math.Max(u32(row + 8), u32(row + 16)), start = u32(row + 12);
+                if (rva >= start && rva < start + size) return (int)(rva - start + u32(row + 20));
+            }
+            return -1;
+        };
+        int cli = offsetOf(u32(directories + 14 * 8));
+        int root = cli >= 0 ? offsetOf(u32(cli + 8)) : -1;
+        if (root < 0 || u32(root) != 0x424A5342) { Log.LogError("MarkForFullOptimisation: no metadata in " + File + "."); return false; }
+        int at2 = root + 16 + (int)u32(root + 12) + 2;
+        int streams = u16(at2);
+        at2 += 2;
+        int tables = -1;
+        for (int i = 0; i < streams; i++)
+        {
+            int offset = (int)u32(at2);
+            at2 += 8;
+            int begin = at2;
+            while (b[at2] != 0) at2++;
+            string name = System.Text.Encoding.ASCII.GetString(b, begin, at2 - begin);
+            at2 = root + ((at2 + 1 - root + 3) & ~3);
+            if (name == "#~" || name == "#-") tables = root + offset;
+        }
+        if (tables < 0) { Log.LogError("MarkForFullOptimisation: no table stream in " + File + "."); return false; }
+        int heaps = b[tables + 6];
+        ulong valid = BitConverter.ToUInt64(b, tables + 8);
+        int next = tables + 24;
+        int[] rows = new int[64];
+        for (int i = 0; i < 64; i++)
+        {
+            if (((valid >> i) & 1UL) == 0UL) continue;
+            rows[i] = (int)u32(next);
+            next += 4;
+        }
+        if ((heaps & 0x40) != 0) next += 4;
+        int text = (heaps & 1) != 0 ? 4 : 2, guid = (heaps & 2) != 0 ? 4 : 2, blob = (heaps & 4) != 0 ? 4 : 2;
+        Func<int, int> index = table => rows[table] < 65536 ? 2 : 4;
+        Func<int[], int, int> coded = (among, bits) =>
+        {
+            int most = 0;
+            foreach (int table in among) most = Math.Max(most, rows[table]);
+            return most < (1 << (16 - bits)) ? 2 : 4;
+        };
+        int module = 2 + text + 3 * guid;
+        int typeRef = coded(new[] { 0, 26, 35, 1 }, 2) + 2 * text;
+        int typeDef = 4 + 2 * text + coded(new[] { 2, 1, 27 }, 2) + index(4) + index(6);
+        int field = 2 + text + blob;
+        int method = 4 + 2 + 2 + text + blob + index(8);
+        int first = next + rows[0] * module + rows[1] * typeRef + rows[2] * typeDef + rows[3] * index(4) + rows[4] * field + rows[5] * index(6);
+        int marked = 0, bodies = 0;
+        for (int i = 0; i < rows[6]; i++)
+        {
+            int row = first + i * method;
+            uint rva = u32(row);
+            if (rva == 0) continue;
+            int flags = u16(row + 4);
+            if (offsetOf(rva) < 0 || (flags & 0x0003) != 0)
+            {
+                Log.LogError("MarkForFullOptimisation: method row " + i + " of " + File + " does not look like one (rva " + rva + ", flags " + flags + "). Nothing was changed.");
+                return false;
+            }
+            bodies++;
+            if ((flags & 0x0200) != 0) continue;
+            flags |= 0x0200;
+            b[row + 4] = (byte)(flags & 0xFF);
+            b[row + 5] = (byte)(flags >> 8);
+            marked++;
+        }
+        if (bodies == 0) { Log.LogError("MarkForFullOptimisation: no method with a body in " + File + "."); return false; }
+        if (marked > 0) System.IO.File.WriteAllBytes(File, b);
+        Log.LogMessage(MessageImportance.High, "  Marked for full optimisation: " + bodies + " methods (" + marked + " newly).");
+      ]]></Code>
+    </Task>
+  </UsingTask>
+  <Target Name="MarkMethods" AfterTargets="CoreCompile" Condition="Exists('@(IntermediateAssembly->'%(FullPath)')')">
+    <MarkForFullOptimisation File="@(IntermediateAssembly->'%(FullPath)')" />
+  </Target>
+  <Target Name="RequireGamePath" BeforeTargets="ResolveReferences">
+    <Error Condition="!Exists('$(GameManaged)/Assembly-CSharp.dll')" Text="GameManaged is not set. Run Tools/Setup-Env.ps1 (it writes Local.props) or copy Local.props.example." />
+  </Target>
+  <ItemGroup>
+    <Reference Include="Assembly-CSharp"><HintPath>$(GameManaged)/Assembly-CSharp.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityStubs"><HintPath>$(GameManaged)/UnityStubs.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Waylith"><HintPath>$(GameManaged)/Waylith.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+</Project>

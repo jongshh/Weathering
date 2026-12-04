@@ -1,0 +1,194 @@
+using UnityEngine;
+using Verse;
+using Weathering.Core;
+
+namespace Weathering.Host
+{
+    internal sealed class WeatheringSettings : ModSettings
+    {
+        public bool enabled = true;
+        public bool moss = true;
+        public bool stain = true;
+        public bool rust = true;
+        public bool soot = true;
+        public bool dust = true;
+        public float mossStrength = 1f;
+        public float stainStrength = 1f;
+        public float rustStrength = 1f;
+        public float sootStrength = 1f;
+        public float dustStrength = 1f;
+        public float daysToFull = DaysToFullDefault;
+        public int updateDays = 15;
+        public float cap = 1f;
+        public bool restoreOrder = true;
+        public float hideFarZoom = HideFarDefault;
+        internal const float HideFarDefault = 36f, HideFarLeast = 12f, HideFarNever = 123f;
+        internal const float DaysToFullDefault = 360f;
+        internal static readonly float[] DefaultDensity = { 1f, 0.4f, 1f, 0.4f, 1f };
+
+        internal float HideThingsBeyond { get { return hideFarZoom >= HideFarNever ? 0f : Mathf.Max(HideFarLeast, hideFarZoom); } }
+        public bool restoreGizmo = true;
+        public bool effectBench, effectDoor, effectBeauty, effectClean;
+        public float effectBenchStrength = 1f, effectDoorStrength = 1f, effectBeautyStrength = 1f, effectCleanStrength = 1f;
+        public bool rimTalkContext = true;
+        public float settlementDaysMin = 30f;
+        public float settlementDaysMax = 120f;
+        public float[] markDensity = (float[])DefaultDensity.Clone();
+        public float[] markVivid = { 1f, 1f, 1f, 1f, 1f };
+        internal static readonly string[] MarkNames = { "moss", "stain", "rust", "soot", "dust" };
+
+        public float[] materialMoss = (float[])MaterialRule.DefaultMoss.Clone();
+        public float[] materialGrime = (float[])MaterialRule.DefaultGrime.Clone();
+        public float[] materialDust = (float[])MaterialRule.DefaultDust.Clone();
+        public float materialRust = MaterialRule.DefaultRust;
+
+        internal static readonly string[] KindNames = { "Other", "Wood", "Stone", "RustingMetal", "Metal", "Fabric", "Leather" };
+
+        public override void ExposeData()
+        {
+            Scribe_Values.Look(ref enabled, "enabled", true);
+            Scribe_Values.Look(ref moss, "moss", true);
+            Scribe_Values.Look(ref stain, "stain", true);
+            Scribe_Values.Look(ref rust, "rust", true);
+            Scribe_Values.Look(ref soot, "soot", true);
+            Scribe_Values.Look(ref dust, "dust", true);
+            Scribe_Values.Look(ref mossStrength, "mossStrength", 1f);
+            Scribe_Values.Look(ref stainStrength, "stainStrength", 1f);
+            Scribe_Values.Look(ref rustStrength, "rustStrength", 1f);
+            Scribe_Values.Look(ref sootStrength, "sootStrength", 1f);
+            Scribe_Values.Look(ref dustStrength, "dustStrength", 1f);
+            Scribe_Values.Look(ref daysToFull, "daysToFull", DaysToFullDefault);
+            Scribe_Values.Look(ref updateDays, "updateDays", 15);
+            Scribe_Values.Look(ref cap, "cap", 1f);
+            Scribe_Values.Look(ref restoreOrder, "restoreOrder", true);
+            Scribe_Values.Look(ref hideFarZoom, "hideFarZoom", HideFarDefault);
+            Scribe_Values.Look(ref restoreGizmo, "restoreGizmo", true);
+            Scribe_Values.Look(ref effectBench, "effectBench", false);
+            Scribe_Values.Look(ref effectDoor, "effectDoor", false);
+            Scribe_Values.Look(ref effectBeauty, "effectBeauty", false);
+            Scribe_Values.Look(ref effectClean, "effectClean", false);
+            Scribe_Values.Look(ref effectBenchStrength, "effectBenchStrength", 1f);
+            Scribe_Values.Look(ref effectDoorStrength, "effectDoorStrength", 1f);
+            Scribe_Values.Look(ref effectBeautyStrength, "effectBeautyStrength", 1f);
+            Scribe_Values.Look(ref effectCleanStrength, "effectCleanStrength", 1f);
+            Scribe_Values.Look(ref rimTalkContext, "rimTalkContext", true);
+            Scribe_Values.Look(ref settlementDaysMin, "settlementDaysMin", 30f);
+            Scribe_Values.Look(ref settlementDaysMax, "settlementDaysMax", 120f);
+            if (materialMoss == null || materialMoss.Length != MaterialRule.Kinds) materialMoss = (float[])MaterialRule.DefaultMoss.Clone();
+            if (materialGrime == null || materialGrime.Length != MaterialRule.Kinds) materialGrime = (float[])MaterialRule.DefaultGrime.Clone();
+            if (materialDust == null || materialDust.Length != MaterialRule.Kinds) materialDust = (float[])MaterialRule.DefaultDust.Clone();
+            for (int kind = 1; kind < MaterialRule.Kinds; kind++)
+            {
+                Scribe_Values.Look(ref materialMoss[kind], "material" + KindNames[kind] + "Moss", MaterialRule.DefaultMoss[kind]);
+                Scribe_Values.Look(ref materialGrime[kind], "material" + KindNames[kind] + "Stain", MaterialRule.DefaultGrime[kind]);
+                Scribe_Values.Look(ref materialDust[kind], "material" + KindNames[kind] + "Dust", MaterialRule.DefaultDust[kind]);
+            }
+            Scribe_Values.Look(ref materialRust, "materialRustingMetalRust", MaterialRule.DefaultRust);
+            if (markDensity == null || markDensity.Length != MarkNames.Length) markDensity = (float[])DefaultDensity.Clone();
+            if (markVivid == null || markVivid.Length != MarkNames.Length) markVivid = new[] { 1f, 1f, 1f, 1f, 1f };
+            for (int mark = 0; mark < MarkNames.Length; mark++)
+            {
+                Scribe_Values.Look(ref markDensity[mark], MarkNames[mark] + "Density", DefaultDensity[mark]);
+                Scribe_Values.Look(ref markVivid[mark], MarkNames[mark] + "Vivid", 1f);
+            }
+        }
+
+        internal void Reset()
+        {
+            var fresh = new WeatheringSettings();
+            enabled = fresh.enabled;
+            moss = fresh.moss;
+            stain = fresh.stain;
+            rust = fresh.rust;
+            soot = fresh.soot;
+            dust = fresh.dust;
+            mossStrength = fresh.mossStrength;
+            stainStrength = fresh.stainStrength;
+            rustStrength = fresh.rustStrength;
+            sootStrength = fresh.sootStrength;
+            dustStrength = fresh.dustStrength;
+            daysToFull = fresh.daysToFull;
+            updateDays = fresh.updateDays;
+            cap = fresh.cap;
+            restoreOrder = fresh.restoreOrder;
+            hideFarZoom = fresh.hideFarZoom;
+            restoreGizmo = fresh.restoreGizmo;
+            effectBench = fresh.effectBench;
+            effectDoor = fresh.effectDoor;
+            effectBeauty = fresh.effectBeauty;
+            effectClean = fresh.effectClean;
+            effectBenchStrength = fresh.effectBenchStrength;
+            effectDoorStrength = fresh.effectDoorStrength;
+            effectBeautyStrength = fresh.effectBeautyStrength;
+            effectCleanStrength = fresh.effectCleanStrength;
+            rimTalkContext = fresh.rimTalkContext;
+            settlementDaysMin = fresh.settlementDaysMin;
+            settlementDaysMax = fresh.settlementDaysMax;
+            markDensity = (float[])DefaultDensity.Clone();
+            markVivid = new[] { 1f, 1f, 1f, 1f, 1f };
+            ResetMaterials();
+        }
+
+        internal void ResetMaterials()
+        {
+            materialMoss = (float[])MaterialRule.DefaultMoss.Clone();
+            materialGrime = (float[])MaterialRule.DefaultGrime.Clone();
+            materialDust = (float[])MaterialRule.DefaultDust.Clone();
+            materialRust = MaterialRule.DefaultRust;
+        }
+
+        private static float[] Limited(float[] values, float[] defaults)
+        {
+            var limited = new float[MaterialRule.Kinds];
+            for (int i = 0; i < limited.Length; i++)
+                limited[i] = i == 0 ? 1f : Mathf.Clamp(values != null && i < values.Length ? values[i] : defaults[i], 0f, MaterialRule.Most);
+            return limited;
+        }
+
+        private float[] Colour(float[] plain, int mark)
+        {
+            return ColourRule.Adjust(plain, markDensity != null && mark < markDensity.Length ? markDensity[mark] : DefaultDensity[mark], markVivid != null && mark < markVivid.Length ? markVivid[mark] : 1f);
+        }
+
+        internal Tuning ToTuning()
+        {
+            var plain = new Tuning();
+            return new Tuning
+            {
+                stampMossColor = Colour(plain.stampMossColor, 0),
+                stampGrimeColor = Colour(plain.stampGrimeColor, 1),
+                stampRustColor = Colour(plain.stampRustColor, 2),
+                stampSootColor = Colour(plain.stampSootColor, 3),
+                stampDustColor = Colour(plain.stampDustColor, 4),
+                enabled = enabled,
+                moss = moss,
+                grime = stain,
+                rust = rust,
+                soot = soot,
+                dust = dust,
+                mossStrength = Mathf.Clamp(mossStrength, 0f, 2f),
+                grimeStrength = Mathf.Clamp(stainStrength, 0f, 2f),
+                rustStrength = Mathf.Clamp(rustStrength, 0f, 2f),
+                sootStrength = Mathf.Clamp(sootStrength, 0f, 2f),
+                dustStrength = Mathf.Clamp(dustStrength, 0f, 2f),
+                daysToFull = Mathf.Clamp(daysToFull, 30f, 600f),
+                updateDays = Mathf.Clamp(updateDays, 1, 120),
+                cap = Mathf.Clamp01(cap),
+                settlementDaysMin = Mathf.Clamp(Mathf.Min(settlementDaysMin, settlementDaysMax), 0f, 240f),
+                settlementDaysMax = Mathf.Clamp(Mathf.Max(settlementDaysMin, settlementDaysMax), 0f, 240f),
+                materialMoss = Limited(materialMoss, MaterialRule.DefaultMoss),
+                materialGrime = Limited(materialGrime, MaterialRule.DefaultGrime),
+                materialDust = Limited(materialDust, MaterialRule.DefaultDust),
+                materialRust = Mathf.Clamp(materialRust, 0f, MaterialRule.Most),
+            };
+        }
+
+        internal string Signature()
+        {
+            return enabled + "|" + moss + "|" + stain + "|" + rust + "|" + soot + "|" + mossStrength + "|" + stainStrength + "|" + rustStrength + "|" + sootStrength + "|" + dust + "|" + dustStrength
+                + "|" + daysToFull + "|" + updateDays + "|" + cap + "|" + settlementDaysMin + "|" + settlementDaysMax
+                + "|" + string.Join(",", markDensity) + "|" + string.Join(",", markVivid)
+                + "|" + string.Join(",", materialMoss) + "|" + string.Join(",", materialGrime) + "|" + string.Join(",", materialDust) + "|" + materialRust;
+        }
+    }
+}

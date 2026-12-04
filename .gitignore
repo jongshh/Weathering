@@ -1,0 +1,6 @@
+Local.props
+artifacts/
+**/bin/
+**/obj/
+.vs/
+*.user

@@ -1,0 +1,384 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using Verse;
+using Weathering.Api;
+using Weathering.Core;
+using Weathering.Effects;
+using Weathering.Model;
+using Weathering.Render;
+using Weathering.Sources;
+
+namespace Weathering.Host
+{
+    internal static class ApiBridge
+    {
+        private struct Extra
+        {
+            public Graphic graphic;
+            public Vector3 offset;
+        }
+
+        private sealed class Word
+        {
+            public Described.Picture picture = Described.Picture.Auto;
+            public bool moves;
+            public Vector3 shift;
+            public bool rustFromCost = true;
+            public List<Extra> extras;
+        }
+
+        private static readonly Word nothing = new Word();
+        private static readonly Dictionary<ThingDef, Word> words = new Dictionary<ThingDef, Word>();
+        private static readonly Dictionary<Type, List<WeatheringApi.DrawingEntry>> drawings = new Dictionary<Type, List<WeatheringApi.DrawingEntry>>();
+        private static readonly List<WeatheringPlane> told = new List<WeatheringPlane>();
+        private static readonly List<SootSource> sootSources = new List<SootSource>();
+
+        internal static void Bind()
+        {
+            WeatheringModel.Adjust = Adjust;
+            WeatheringModel.StuffRust = RustOfStuff;
+            WeatheringModel.StuffKind = KindOfStuff;
+            WeatheringModel.RustFromCost = def => WordOf(def).rustFromCost;
+            Described.PictureOf = def => WordOf(def).picture;
+            Described.OpenShift = Shift;
+            Described.HasPlanes = def => WordOf(def).extras != null || DrawingsFor(def.thingClass) != null;
+            Described.Registered = type => DrawingsFor(type) != null;
+            Described.Planes = Planes;
+            WeatheringApi.Active = map => Tuning.Current.enabled && MapDrawLayer_WeatheringDriver.For(map) != null;
+            WeatheringApi.Amounts = AmountsFor;
+            WeatheringApi.Dirty = Invalidate;
+            WeatheringApi.Changed = Forget;
+            WeatheringApi.RoomAmounts = AmountsIn;
+            WeatheringApi.Surroundings = Describe;
+        }
+
+        private const int MostThings = 80;
+        private const float NearRadius = 5f;
+
+        private static bool Average(List<Thing> things, out float moss, out float grime, out float rust, out float dust)
+        {
+            long m = 0, g = 0, r = 0, d = 0;
+            int counted = 0;
+            for (int i = 0; i < things.Count && counted < MostThings; i++)
+            {
+                var building = things[i] as Building;
+                if (building == null || !building.Spawned || Weatherable.KindOf(building.def) == Weatherable.Kind.None) continue;
+                Amounts amounts = AmountTable.For(building);
+                m += amounts.moss;
+                g += amounts.grime;
+                r += amounts.rust;
+                d += amounts.dust;
+                counted++;
+            }
+            float all = counted * 255f;
+            moss = counted > 0 ? m / all : 0f;
+            grime = counted > 0 ? g / all : 0f;
+            rust = counted > 0 ? r / all : 0f;
+            dust = counted > 0 ? d / all : 0f;
+            return counted > 0;
+        }
+
+        private static WeatheringAmounts AmountsIn(Room room)
+        {
+            if (room == null || !Tuning.Current.enabled) return default(WeatheringAmounts);
+            try
+            {
+                float moss, grime, rust, dust;
+                if (!Average(room.ContainedAndAdjacentThings, out moss, out grime, out rust, out dust)) return default(WeatheringAmounts);
+                return new WeatheringAmounts { moss = moss, grime = grime, rust = rust, dust = dust };
+            }
+            catch (Exception e)
+            {
+                Log.ErrorOnce("[Weathering] Reading what a room shows for another mod failed: " + e, 0x57580362);
+                return default(WeatheringAmounts);
+            }
+        }
+
+        private static readonly List<Thing> near = new List<Thing>();
+
+        private static string Describe(Pawn pawn)
+        {
+            if (pawn == null || !pawn.Spawned || !Tuning.Current.enabled) return "";
+            try
+            {
+                Map map = pawn.Map;
+                Room room = pawn.GetRoom();
+                float moss, grime, rust, dust;
+                bool any;
+                if (room != null && room.ProperRoom && !room.PsychologicallyOutdoors)
+                {
+                    any = Average(room.ContainedAndAdjacentThings, out moss, out grime, out rust, out dust);
+                }
+                else
+                {
+                    near.Clear();
+                    foreach (IntVec3 cell in GenRadial.RadialCellsAround(pawn.Position, NearRadius, true))
+                    {
+                        if (!cell.InBounds(map)) continue;
+                        Building edifice = map.edificeGrid[cell];
+                        if (edifice != null && !near.Contains(edifice)) near.Add(edifice);
+                    }
+                    any = Average(near, out moss, out grime, out rust, out dust);
+                    near.Clear();
+                }
+                return any ? RoomWords.Describe(moss, grime, rust, dust) : "";
+            }
+            catch (Exception e)
+            {
+                Log.ErrorOnce("[Weathering] Describing a pawn's surroundings for another mod failed: " + e, 0x57580363);
+                return "";
+            }
+        }
+
+        internal static void Forget()
+        {
+            words.Clear();
+            drawings.Clear();
+            Weatherable.ForgetKinds();
+            DoorFacts.Forget();
+            WeatheringModel.ForgetCosts();
+            AmountTable.Clear();
+            if (Current.ProgramState != ProgramState.Playing || Current.Game == null) return;
+            List<Map> maps = Find.Maps;
+            for (int i = 0; i < maps.Count; i++)
+            {
+                MapDrawLayer_WeatheringDriver driver = MapDrawLayer_WeatheringDriver.For(maps[i]);
+                if (driver != null) driver.Realtime.SearchAgain();
+            }
+        }
+
+        private static Word WordOf(ThingDef def)
+        {
+            if (def == null) return nothing;
+            Word word;
+            if (words.TryGetValue(def, out word)) return word;
+            word = nothing;
+            WeatheringExtension extension = def.GetModExtension<WeatheringExtension>();
+            if (extension != null)
+            {
+                word = new Word
+                {
+                    picture = extension.picture == WeatheringPicture.Plain ? Described.Picture.Plain
+                        : extension.picture == WeatheringPicture.None ? Described.Picture.None : Described.Picture.Auto,
+                    moves = extension.openShift != Vector3.zero,
+                    shift = extension.openShift,
+                    rustFromCost = extension.rustFromCost,
+                };
+                List<WeatheringExtraPicture> pictures = extension.extraPictures;
+                if (pictures != null)
+                {
+                    for (int i = 0; i < pictures.Count; i++)
+                    {
+                        WeatheringExtraPicture picture = pictures[i];
+                        if (picture == null || string.IsNullOrEmpty(picture.texPath)) continue;
+                        try
+                        {
+                            Graphic graphic = GraphicDatabase.Get<Graphic_Single>(picture.texPath, ShaderDatabase.Cutout, picture.drawSize, Color.white);
+                            if (graphic == null || graphic.MatSingle == null || graphic.MatSingle.mainTexture == null) continue;
+                            if (word.extras == null) word.extras = new List<Extra>();
+                            word.extras.Add(new Extra { graphic = graphic, offset = picture.offset });
+                        }
+                        catch (Exception e)
+                        {
+                            Log.ErrorOnce("[Weathering] The extra picture " + picture.texPath + " of " + def.defName + " could not be loaded. It gets no weathering: " + e,
+                                unchecked((int)0x57580360 ^ def.shortHash));
+                        }
+                    }
+                }
+            }
+            words[def] = word;
+            return word;
+        }
+
+        private static bool Shift(ThingDef def, out Vector3 shift)
+        {
+            Word word = WordOf(def);
+            shift = word.shift;
+            return word.moves;
+        }
+
+        private static List<WeatheringApi.DrawingEntry> DrawingsFor(Type thingClass)
+        {
+            if (thingClass == null || WeatheringApi.Drawings.Count == 0) return null;
+            List<WeatheringApi.DrawingEntry> found;
+            if (drawings.TryGetValue(thingClass, out found)) return found;
+            found = null;
+            List<WeatheringApi.DrawingEntry> all = WeatheringApi.Drawings;
+            for (int i = 0; i < all.Count; i++)
+            {
+                if (!all[i].thingClass.IsAssignableFrom(thingClass)) continue;
+                if (found == null) found = new List<WeatheringApi.DrawingEntry>();
+                found.Add(all[i]);
+            }
+            drawings[thingClass] = found;
+            return found;
+        }
+
+        private static void Planes(Building building, List<MovingPlane> into)
+        {
+            Word word = WordOf(building.def);
+            if (word.extras != null)
+            {
+                Rot4 rot = building.Rotation;
+                Quaternion turn = rot.AsQuat;
+                Vector3 at = building.DrawPos;
+                for (int i = 0; i < word.extras.Count; i++)
+                {
+                    Graphic graphic = word.extras[i].graphic;
+                    Material material = graphic.MatAt(rot, building);
+                    if (material == null) continue;
+                    Vector2 size = graphic.drawSize;
+                    into.Add(new MovingPlane
+                    {
+                        material = material,
+                        matrix = Matrix4x4.TRS(at + turn * word.extras[i].offset, turn, new Vector3(size.x, 1f, size.y)),
+                        cells = Mathf.Max(0.01f, size.x * size.y),
+                    });
+                }
+            }
+            List<WeatheringApi.DrawingEntry> registered = DrawingsFor(building.GetType());
+            if (registered == null) return;
+            for (int i = 0; i < registered.Count; i++)
+            {
+                WeatheringApi.DrawingEntry entry = registered[i];
+                told.Clear();
+                try
+                {
+                    entry.drawing(building, told);
+                }
+                catch (Exception e)
+                {
+                    Log.Error("[Weathering] The drawing registered by " + entry.owner + " for " + entry.thingClass.FullName + " threw. It is switched off: " + e);
+                    WeatheringApi.Drawings.Remove(entry);
+                    Forget();
+                    return;
+                }
+                for (int p = 0; p < told.Count; p++)
+                {
+                    WeatheringPlane plane = told[p];
+                    if (plane.material == null) continue;
+                    Matrix4x4 matrix = plane.matrix;
+                    float cells = matrix.GetColumn(0).magnitude * matrix.GetColumn(2).magnitude;
+                    into.Add(new MovingPlane { material = plane.material, matrix = matrix, mirrored = plane.mirrored, cells = Mathf.Max(0.01f, cells) });
+                }
+            }
+        }
+
+        private static Amounts Adjust(Building building, Amounts amounts)
+        {
+            WeatheringExtension extension = building.def.GetModExtension<WeatheringExtension>();
+            if (extension != null)
+            {
+                if (extension.exclude) return default(Amounts);
+                amounts.moss = Scale(amounts.moss, extension.mossFactor);
+                amounts.grime = Scale(amounts.grime, extension.grimeFactor);
+                amounts.soot = Scale(amounts.soot, extension.sootFactor);
+                amounts.rust = Scale(amounts.rust, extension.rustFactor);
+                amounts.dust = Scale(amounts.dust, extension.dustFactor);
+            }
+            List<WeatheringApi.FactorEntry> factors = WeatheringApi.Factors;
+            if (factors.Count == 0) return amounts;
+            WeatheringAmounts given = ToPublic(amounts);
+            for (int i = 0; i < factors.Count; i++)
+            {
+                WeatheringApi.FactorEntry entry = factors[i];
+                try
+                {
+                    entry.factor(building, ref given);
+                }
+                catch (Exception e)
+                {
+                    Log.Error("[Weathering] The factor registered by " + entry.owner + " threw. It is switched off: " + e);
+                    factors.RemoveAt(i);
+                    i--;
+                }
+            }
+            return new Amounts(Amounts.FromUnit(given.moss), Amounts.FromUnit(given.grime), Amounts.FromUnit(given.soot), Amounts.FromUnit(given.rust), Amounts.FromUnit(given.dust));
+        }
+
+        private static int KindOfStuff(ThingDef stuff)
+        {
+            WeatheringExtension extension = stuff.GetModExtension<WeatheringExtension>();
+            if (extension == null) return -1;
+            switch (extension.stuffKind)
+            {
+                case WeatheringMaterial.Other: return (int)MaterialKind.Other;
+                case WeatheringMaterial.Wood: return (int)MaterialKind.Wood;
+                case WeatheringMaterial.Stone: return (int)MaterialKind.Stone;
+                case WeatheringMaterial.RustingMetal: return (int)MaterialKind.RustingMetal;
+                case WeatheringMaterial.Metal: return (int)MaterialKind.Metal;
+                case WeatheringMaterial.Fabric: return (int)MaterialKind.Fabric;
+                case WeatheringMaterial.Leather: return (int)MaterialKind.Leather;
+                default: return -1;
+            }
+        }
+
+        private static float RustOfStuff(ThingDef stuff)
+        {
+            WeatheringExtension extension = stuff.GetModExtension<WeatheringExtension>();
+            return extension != null ? extension.stuffRustFactor : -1f;
+        }
+
+        private static byte Scale(byte amount, float factor)
+        {
+            return Amounts.FromUnit(amount / 255f * factor);
+        }
+
+        private static WeatheringAmounts ToPublic(Amounts amounts)
+        {
+            return new WeatheringAmounts
+            {
+                moss = amounts.moss / 255f,
+                grime = amounts.grime / 255f,
+                soot = amounts.soot / 255f,
+                rust = amounts.rust / 255f,
+                dust = amounts.dust / 255f,
+            };
+        }
+
+        private static WeatheringAmounts AmountsFor(Thing thing)
+        {
+            var building = thing as Building;
+            if (building == null || !building.Spawned || !Tuning.Current.enabled) return default(WeatheringAmounts);
+            Map map = building.Map;
+            MapDrawLayer_WeatheringDriver driver = MapDrawLayer_WeatheringDriver.For(map);
+            if (driver == null || Weatherable.KindOf(building.def) == Weatherable.Kind.None) return default(WeatheringAmounts);
+            try
+            {
+                MapDrawLayer_WeatheringDriver.Moment moment = driver.Now();
+                int id = building.thingIDNumber;
+                Amounts found = default(Amounts);
+                bool seen = false;
+                for (int p = 0; p < Places.Count && !seen; p++)
+                {
+                    Amounts kept;
+                    int sides;
+                    if (!driver.Memory.TryPeek(Places.Key(id, (Place)p), out kept, out sides) || (sides & 15) == 0) continue;
+                    found = WeatheringModel.Weathered(kept, moment.weather, (Place)p);
+                    seen = true;
+                }
+                if (!seen)
+                {
+                    Place place = Weatherable.PlaceOf(map, building.Position);
+                    found = WeatheringModel.Weathered(WeatheringModel.AmountsFor(building, place, moment.facts, moment.epochTick), moment.weather, place);
+                }
+                sootSources.Clear();
+                SootFacts.Collect(map, CellRect.CenteredOn(building.Position, Mathf.CeilToInt(SootRule.MaxDistance)), moment.facts, sootSources);
+                found.soot = WeatheringModel.SootFor(building, building.Position, sootSources, moment.facts, moment.epochTick, false);
+                return ToPublic(found);
+            }
+            catch (Exception e)
+            {
+                Log.ErrorOnce("[Weathering] Reading what " + building.def.defName + " shows for another mod failed: " + e, unchecked((int)0x57580361 ^ building.def.shortHash));
+                return default(WeatheringAmounts);
+            }
+        }
+
+        private static void Invalidate(Map map, CellRect rect)
+        {
+            MapDrawLayer_WeatheringDriver driver = MapDrawLayer_WeatheringDriver.For(map);
+            if (driver != null) driver.Invalidate(rect);
+        }
+    }
+}
