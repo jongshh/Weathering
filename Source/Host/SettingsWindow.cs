@@ -112,8 +112,6 @@ namespace Weathering.Host
 
             Rect foot = list.GetRect(RowHeight + 4f);
             if (Widgets.ButtonText(new Rect(foot.x, foot.y, 220f, RowHeight), "WX_Reset".Translate())) s.Reset();
-            list.Gap(6f);
-            list.Label("WX_Note".Translate(), -1f, (string)null);
             viewHeight = list.CurHeight + 12f;
             list.End();
             Widgets.EndScrollView();

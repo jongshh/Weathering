@@ -322,7 +322,7 @@ namespace Weathering.Host
             Widgets.Label(new Rect(at.x + 60f, at.y, at.width - 60f - 110f, at.height), groupNames[group].Truncate(at.width - 60f - 110f));
             Text.Anchor = TextAnchor.MiddleRight;
             GUI.color = new Color(1f, 1f, 1f, 0.7f);
-            Widgets.Label(new Rect(at.xMax - 108f, at.y, 100f, at.height), foundChosen[group] + " / " + found[group]);
+            Widgets.Label(new Rect(at.xMax - 108f, at.y, 100f, at.height), (found[group] - foundChosen[group]) + " / " + found[group]);
             GUI.color = Color.white;
             Text.WordWrap = true;
             Text.Anchor = TextAnchor.UpperLeft;
