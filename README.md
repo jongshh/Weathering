@@ -1,5 +1,3 @@
-![Banner](https://i.imgur.com/tE28cZ7.gif)
-
 # Weathering
 
 ![Weathering Preview](https://i.imgur.com/P1SOwEi.gif)
