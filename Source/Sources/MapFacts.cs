@@ -16,6 +16,7 @@ namespace Weathering.Sources
         internal readonly float warmth;
         internal readonly float dryness;
         internal readonly float heat;
+        internal readonly bool airless;
         internal readonly int generationTick;
         internal readonly float settlementUnit;
 
@@ -26,8 +27,9 @@ namespace Weathering.Sources
 
         private CreationIndex creation;
 
-        private MapFacts(Map map, float wetness, float warmth, float dryness, float heat)
+        private MapFacts(Map map, float wetness, float warmth, float dryness, float heat, bool airless)
         {
+            this.airless = airless;
             this.map = map;
             this.wetness = wetness;
             this.warmth = warmth;
@@ -40,13 +42,15 @@ namespace Weathering.Sources
         internal static MapFacts Read(Map map)
         {
             float wetness = 0.5f, warmth = 1f, dryness = 0f, heat = 0f;
+            bool airless = false;
             try
             {
                 Tile tile = map.TileInfo;
                 if (tile != null)
                 {
                     BiomeDef biome = map.Biome;
-                    Climate.Read(tile.rainfall, tile.swampiness, tile.temperature, biome != null && biome.inVacuum,
+                    airless = biome != null && biome.inVacuum;
+                    Climate.Read(tile.rainfall, tile.swampiness, tile.temperature, airless,
                         out wetness, out warmth, out dryness, out heat);
                 }
             }
@@ -54,7 +58,7 @@ namespace Weathering.Sources
             {
                 Log.ErrorOnce("[Weathering] Reading the climate of a map failed: " + e, 0x57580004);
             }
-            return new MapFacts(map, wetness, warmth, dryness, heat);
+            return new MapFacts(map, wetness, warmth, dryness, heat, airless);
         }
 
         internal static Func<Building, int> RestoredTick;

@@ -135,6 +135,8 @@ namespace Weathering.Host
         {
             words.Clear();
             drawings.Clear();
+            leftOut.Clear();
+            leftKnown = leftNames.Length == 0;
             Weatherable.ForgetKinds();
             DoorFacts.Forget();
             WeatheringModel.ForgetCosts();
@@ -265,8 +267,40 @@ namespace Weathering.Host
             }
         }
 
+        private static string[] leftNames = new string[0];
+        private static readonly HashSet<ThingDef> leftOut = new HashSet<ThingDef>();
+        private static bool leftKnown = true;
+
+        internal static int LeftOutCount { get { return leftNames.Length; } }
+
+        internal static void LeaveOut(ICollection<string> names, bool weighAgain)
+        {
+            var next = new string[names != null ? names.Count : 0];
+            if (names != null) names.CopyTo(next, 0);
+            leftNames = next;
+            leftOut.Clear();
+            leftKnown = next.Length == 0;
+            if (weighAgain) Tuning.Set(Tuning.Current);
+        }
+
+        private static bool LeftOut(ThingDef def)
+        {
+            if (!leftKnown)
+            {
+                leftKnown = true;
+                leftOut.Clear();
+                for (int i = 0; i < leftNames.Length; i++)
+                {
+                    ThingDef named = string.IsNullOrEmpty(leftNames[i]) ? null : DefDatabase<ThingDef>.GetNamedSilentFail(leftNames[i]);
+                    if (named != null) leftOut.Add(named);
+                }
+            }
+            return leftOut.Contains(def);
+        }
+
         private static Amounts Adjust(Building building, Amounts amounts)
         {
+            if (leftNames.Length != 0 && LeftOut(building.def)) return default(Amounts);
             WeatheringExtension extension = building.def.GetModExtension<WeatheringExtension>();
             if (extension != null)
             {

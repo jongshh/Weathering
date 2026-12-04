@@ -9,7 +9,7 @@ namespace Weathering.Host
     {
         private const float Widest = 820f, RowHeight = 30f, TitleHeight = 32f, Pad = 10f;
         private const float LabelWidth = 300f, ValueWidth = 170f;
-        private const int Groups = 8;
+        private const int Groups = 9;
 
         private static readonly string[] KindKeys = { null, "WX_KindWood", "WX_KindStone", "WX_KindRustingMetal", "WX_KindMetal", "WX_KindFabric", "WX_KindLeather" };
 
@@ -91,9 +91,24 @@ namespace Weathering.Host
             s.effectDoorStrength = Slider(box, "WX_EffectStrength", s.effectDoorStrength, 0f, 2f, 0.1f, Percent(s.effectDoorStrength));
             End(list, box, 6);
 
-            box = Begin(list, 7, "WX_SectionMods");
-            Check(box, "WX_RimTalk", ref s.rimTalkContext);
+            box = Begin(list, 7, "WX_SectionExclude");
+            box.Label("WX_ExcludeNote".Translate(), -1f, (string)null);
+            box.Gap(4f);
+            Rect open = box.GetRect(RowHeight);
+            TooltipHandler.TipRegion(open, "WX_ExcludeOpenTip".Translate());
+            if (Widgets.ButtonText(new Rect(open.x, open.y, 260f, RowHeight - 2f), "WX_ExcludeOpen".Translate()))
+            {
+                Find.WindowStack.TryRemove(typeof(ExcludeWindow), false);
+                Find.WindowStack.Add(new ExcludeWindow(s));
+            }
+            Text.Anchor = TextAnchor.MiddleLeft;
+            Widgets.Label(new Rect(open.x + 272f, open.y, open.width - 272f, open.height), "WX_ExcludeCount".Translate((s.excluded != null ? s.excluded.Count : 0).ToString()));
+            Text.Anchor = TextAnchor.UpperLeft;
             End(list, box, 7);
+
+            box = Begin(list, 8, "WX_SectionMods");
+            Check(box, "WX_RimTalk", ref s.rimTalkContext);
+            End(list, box, 8);
 
             Rect foot = list.GetRect(RowHeight + 4f);
             if (Widgets.ButtonText(new Rect(foot.x, foot.y, 220f, RowHeight), "WX_Reset".Translate())) s.Reset();

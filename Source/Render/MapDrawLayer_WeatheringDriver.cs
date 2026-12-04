@@ -38,6 +38,7 @@ namespace Weathering.Render
         private readonly Queue<IntVec3> rebake = new Queue<IntVec3>();
         private readonly HashSet<int> queued = new HashSet<int>();
         private int seenReady;
+        private int seenLost;
 
         private MapFacts facts;
         private int factsEpoch = int.MinValue;
@@ -259,7 +260,13 @@ namespace Weathering.Render
 
         private void Step()
         {
-            if (seenReady != MapCache.ReadyVersion)
+            if (seenLost != MapCache.LostVersion)
+            {
+                seenLost = MapCache.LostVersion;
+                seenReady = MapCache.ReadyVersion;
+                RebakeAll();
+            }
+            else if (seenReady != MapCache.ReadyVersion)
             {
                 seenReady = MapCache.ReadyVersion;
                 QueueWaitingSections();

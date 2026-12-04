@@ -48,6 +48,7 @@ namespace Weathering.Render
         {
             public Texture2D texture;
             public Material material;
+            public bool written;
         }
 
         internal sealed class Result
@@ -81,6 +82,11 @@ namespace Weathering.Render
         private static readonly List<Page> pages = new List<Page>();
         private static PagePacker packer = new PagePacker();
         private static bool pagesRefused;
+        private static bool pagesLost;
+        internal static bool PagesLost { get { return pagesLost; } }
+        internal static int LostVersion;
+        internal static int SentAgain;
+        internal static bool PretendLost;
 
         internal static int PageCount { get { return pages.Count; } }
         internal static Texture2D PageTexture(int index) { return index >= 0 && index < pages.Count ? pages[index].texture : null; }
@@ -140,6 +146,8 @@ namespace Weathering.Render
                 if (retired[i].Value != null) UnityEngine.Object.Destroy(retired[i].Value);
                 retired.RemoveAt(i);
             }
+
+            if (!pagesLost && LostAPage()) GiveUpPages();
 
             if (Meter.FrameMs >= BusyFrameMs && skipped < MaxSkipped)
             {
@@ -224,39 +232,22 @@ namespace Weathering.Render
                 }
 
                 byte[] rgba = map.Rgba;
+                int wide = map.Width, high = map.Height;
                 if (border)
                 {
-                    int wide = PagePacker.Padded(map.Width), high = PagePacker.Padded(map.Height);
-                    var padded = new Color32[wide * high];
-                    var never = new Color32(OutlineMapGenerator.Never, OutlineMapGenerator.Never, OutlineMapGenerator.Never, 0);
-                    for (int i = 0; i < padded.Length; i++) padded[i] = never;
-                    for (int y = 0; y < map.Height; y++)
-                    {
-                        int to = (y + PagePacker.Border) * wide + PagePacker.Border, from = y * map.Width * 4;
-                        for (int x = 0; x < map.Width; x++)
-                        {
-                            int o = from + x * 4;
-                            padded[to + x] = new Color32(rgba[o], rgba[o + 1], rgba[o + 2], rgba[o + 3]);
-                        }
-                    }
-                    result.pixels = padded;
-                    result.width = wide;
-                    result.height = high;
+                    rgba = PagePacker.Pad(map.Rgba, map.Width, map.Height, out wide, out high);
                     result.innerWidth = map.Width;
                     result.innerHeight = map.Height;
                 }
-                else
+                var pixels = new Color32[wide * high];
+                for (int i = 0; i < pixels.Length; i++)
                 {
-                    var pixels = new Color32[map.Width * map.Height];
-                    for (int i = 0; i < pixels.Length; i++)
-                    {
-                        int o = i * 4;
-                        pixels[i] = new Color32(rgba[o], rgba[o + 1], rgba[o + 2], rgba[o + 3]);
-                    }
-                    result.pixels = pixels;
-                    result.width = map.Width;
-                    result.height = map.Height;
+                    int o = i * 4;
+                    pixels[i] = new Color32(rgba[o], rgba[o + 1], rgba[o + 2], rgba[o + 3]);
                 }
+                result.pixels = pixels;
+                result.width = wide;
+                result.height = high;
             }
             catch (Exception e)
             {
@@ -288,7 +279,7 @@ namespace Weathering.Render
             var map = new Texture2D(result.width, result.height, TextureFormat.RGBA32, true, true);
             map.name = "WeatheringMap_" + entry.source.name;
             map.SetPixels32(result.pixels);
-            map.Apply(true, true);
+            map.Apply(true, false);
             if (entry.packed)
             {
                 staged.Enqueue(new Staged { entry = entry, map = map, width = result.width, height = result.height,
@@ -324,11 +315,18 @@ namespace Weathering.Render
                 Retire(piece.map);
                 return true;
             }
-            bool resident = (object)piece.map.GpuTexture != null;
+            bool resident = TextureFacts.OnGpu(piece.map);
             if (!resident)
             {
                 piece.map.EnsureGpuResident();
-                resident = (object)piece.map.GpuTexture != null;
+                resident = TextureFacts.OnGpu(piece.map);
+            }
+            else if (TextureFacts.UploadLost(piece.map))
+            {
+                piece.map.EvictGpuResource();
+                piece.map.EnsureGpuResident();
+                SentAgain++;
+                resident = false;
             }
             if (!resident && piece.waited < MostWaited)
             {
@@ -380,7 +378,7 @@ namespace Weathering.Render
 
         internal static void Prepare()
         {
-            if (pagesRefused || pages.Count > 0 || OverlayMaterials.OutlineShader == null) return;
+            if (pagesRefused || pagesLost || pages.Count > 0 || OverlayMaterials.OutlineShader == null) return;
             try
             {
                 MakePage();
@@ -394,7 +392,7 @@ namespace Weathering.Render
 
         private static bool SparePage()
         {
-            if (pagesRefused || packedMaps.Count == 0) return false;
+            if (pagesRefused || pagesLost || packedMaps.Count == 0) return false;
             int wanted = packer.Pages == 0 ? 1 : packer.RoomLeft ? packer.Pages : packer.Pages + 1;
             if (pages.Count >= wanted) return false;
             try
@@ -414,15 +412,17 @@ namespace Weathering.Render
             page = 0;
             x = 0;
             y = 0;
-            if (pagesRefused || width > PagePacker.LargestPiece || height > PagePacker.LargestPiece) return false;
+            if (pagesRefused || pagesLost || width > PagePacker.LargestPiece || height > PagePacker.LargestPiece) return false;
             try
             {
                 packer.Place(width, height, out page, out x, out y);
                 while (pages.Count <= page)
                     if (!MakePage()) return false;
                 Texture2D target = pages[page].texture;
+                if (!TextureFacts.TakesCopies(target)) return false;
                 for (int mip = 0; mip < PagePacker.MipLevels; mip++)
                     Graphics.CopyTexture(map, 0, mip, 0, 0, width >> mip, height >> mip, target, 0, mip, x >> mip, y >> mip);
+                pages[page].written = true;
                 return true;
             }
             catch (Exception e)
@@ -431,6 +431,36 @@ namespace Weathering.Render
                 Log.Warning("[Weathering] The mod's shared texture for weathering maps could not be made or written. Maps keep textures of their own from here on (more draw calls, nothing else changes): " + e);
                 return false;
             }
+        }
+
+        private static bool LostAPage()
+        {
+            for (int i = 0; i < pages.Count; i++)
+            {
+                Page page = pages[i];
+                if (!page.written) continue;
+                if (PretendLost || !TextureFacts.OnGpu(page.texture) || TextureFacts.UploadLost(page.texture)) return true;
+            }
+            return false;
+        }
+
+        private static void GiveUpPages()
+        {
+            pagesLost = true;
+            PretendLost = false;
+            var gone = new List<Texture2D>();
+            foreach (KeyValuePair<Texture2D, Entry> pair in packedMaps)
+                if (pair.Value.onPage) gone.Add(pair.Key);
+            for (int i = 0; i < gone.Count; i++)
+            {
+                packedMaps[gone[i]].source = null;
+                packedMaps.Remove(gone[i]);
+            }
+            OnPages = 0;
+            LostVersion++;
+            ReadyVersion++;
+            Log.Warning("[Weathering] The engine lost what was sent to the mod's shared texture for weathering maps (an upload that failed, as happens when graphics memory runs short). "
+                + gone.Count + " maps are made again and keep textures of their own until the game is closed (more draw calls, nothing else changes).");
         }
 
         internal static void Retire(UnityEngine.Object item)

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using Verse;
 using Weathering.Core;
@@ -44,8 +45,13 @@ namespace Weathering.Host
 
         internal static readonly string[] KindNames = { "Other", "Wood", "Stone", "RustingMetal", "Metal", "Fabric", "Leather" };
 
+        public List<string> excluded = new List<string>();
+
         public override void ExposeData()
         {
+            Scribe_Collections.Look(ref excluded, "excludedDefs", LookMode.Value);
+            if (excluded == null) excluded = new List<string>();
+            if (Scribe.mode == LoadSaveMode.LoadingVars) excluded.RemoveAll(name => string.IsNullOrEmpty(name));
             Scribe_Values.Look(ref enabled, "enabled", true);
             Scribe_Values.Look(ref moss, "moss", true);
             Scribe_Values.Look(ref stain, "stain", true);

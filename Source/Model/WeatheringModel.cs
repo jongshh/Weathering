@@ -16,6 +16,7 @@ namespace Weathering.Model
         internal static float? WarmthOverride;
         internal static float? DrynessOverride;
         internal static float? HeatOverride;
+        internal static bool? AirlessOverride;
         internal static Aftermath? AftermathOverride;
 
         internal static Func<ThingDef, float> StuffRust = null;
@@ -281,6 +282,7 @@ namespace Weathering.Model
                 dryness = DrynessOverride ?? facts.dryness,
                 heat = HeatOverride ?? facts.heat,
                 burning = BuildingState.Burning(building),
+                airless = AirlessOverride ?? facts.airless,
                 rustFactor = made.rust,
                 material = true,
                 mossFactor = made.moss,

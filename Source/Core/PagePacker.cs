@@ -28,6 +28,23 @@ namespace Weathering.Core
             return (padded + Grid - 1) / Grid * Grid;
         }
 
+        internal static byte[] Pad(byte[] rgba, int width, int height, out int wide, out int high)
+        {
+            wide = Padded(width);
+            high = Padded(height);
+            var padded = new byte[wide * high * 4];
+            for (int i = 0; i < padded.Length; i += 4)
+            {
+                padded[i] = OutlineMapGenerator.Never;
+                padded[i + 1] = OutlineMapGenerator.Never;
+                padded[i + 2] = OutlineMapGenerator.Never;
+                padded[i + 3] = OutlineMapGenerator.ToneBase;
+            }
+            for (int y = 0; y < height; y++)
+                Buffer.BlockCopy(rgba, y * width * 4, padded, ((y + Border) * wide + Border) * 4, width * 4);
+            return padded;
+        }
+
         internal static bool Fits(int width, int height)
         {
             return width > 0 && height > 0 && Padded(width) <= LargestPiece && Padded(height) <= LargestPiece;

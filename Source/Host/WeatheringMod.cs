@@ -41,6 +41,7 @@ namespace Weathering.Host
             if (settings == null) settings = new WeatheringSettings();
             Tuning.Set(settings.ToTuning());
             ApiBridge.Bind();
+            ApiBridge.LeaveOut(settings.excluded, false);
             MapFacts.RestoredTick = MapComponent_WeatheringUpkeep.RestoredTick;
             MapFacts.ShipOrigin = MapComponent_WeatheringUpkeep.ShipOrigin;
             MapFacts.ShipLanded = MapComponent_WeatheringUpkeep.ShipLanded;

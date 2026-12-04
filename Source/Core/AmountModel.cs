@@ -13,6 +13,7 @@ namespace Weathering.Core
         public float dryness;
         public float heat;
         public bool burning;
+        public bool airless;
         public float rustFactor;
         public bool material;
         public float mossFactor;
@@ -101,7 +102,21 @@ namespace Weathering.Core
             float mossBasis = Basis(growing, tuning, MossRate(input.owner, input.place) * mossSpeed, scale, growthCeiling);
             float stainRate = StainRate(input.owner, input.place);
             float grimeBasis = Basis(input, tuning, stainRate * grimeSpeed, scale, stainCeiling);
-            float rustBasis = rustShare > 0f ? Basis(input, tuning, stainRate * rustSpeed, scale, stainCeiling) : 0f;
+            AmountInput rusting = input;
+            bool rustless = false;
+            if (input.airless && input.place == Place.Sky)
+            {
+                if (!input.shipped)
+                {
+                    rustless = true;
+                }
+                else if (!input.ancient)
+                {
+                    float before = input.ageDays - (input.landedDays > 0f ? input.landedDays : 0f);
+                    rusting.ageDays = before > 0f ? before : 0f;
+                }
+            }
+            float rustBasis = rustShare > 0f && !rustless ? Basis(rusting, tuning, stainRate * rustSpeed, scale, stainCeiling) : 0f;
             float dustBasis = Basis(growing, tuning, DustRate(input.owner, input.place) * dustSpeed, scale, growthCeiling);
 
             float moss = tuning.moss ? mossBasis * wet * Clamp01(input.warmth) * mossShare * intact * tuning.mossStrength : 0f;
