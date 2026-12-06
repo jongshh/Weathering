@@ -18,6 +18,8 @@ namespace Weathering.Upkeep
             DesignationManager designations = pawn.Map.designationManager;
             DesignationDef def = UpkeepDefs.Designation, bridge = UpkeepDefs.BridgeDesignation;
             if (def != null && designations.AnySpawnedDesignationOfDef(def)) return false;
+            MapComponent_WeatheringUpkeep record = MapComponent_WeatheringUpkeep.For(pawn.Map);
+            if (record != null && record.Auto.Count > 0) return false;
             return bridge == null || !designations.AnySpawnedDesignationOfDef(bridge);
         }
 
@@ -50,13 +52,21 @@ namespace Weathering.Upkeep
             if (def == null) yield break;
             foreach (Designation designation in pawn.Map.designationManager.SpawnedDesignationsOfDef(def))
                 yield return designation.target.Thing;
+            MapComponent_WeatheringUpkeep record = MapComponent_WeatheringUpkeep.For(pawn.Map);
+            if (record == null) yield break;
+            AutoOrders orders = record.Auto;
+            for (int i = 0; i < orders.Count; i++)
+            {
+                Building building = orders.At(i);
+                if (building != null && building.Spawned) yield return building;
+            }
         }
 
         public override bool HasJobOnThing(Pawn pawn, Thing t, bool forced = false)
         {
             DesignationDef def = UpkeepDefs.Designation;
             if (def == null || t == null || !t.Spawned) return false;
-            if (pawn.Map.designationManager.DesignationOn(t, def) == null) return false;
+            if (pawn.Map.designationManager.DesignationOn(t, def) == null && !MapComponent_WeatheringUpkeep.AutoWanted(t)) return false;
             if (t.IsForbidden(pawn)) return false;
             return !JobDriver_RestoreAppearance.TakenByAnother(t, pawn);
         }

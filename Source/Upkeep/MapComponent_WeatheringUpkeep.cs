@@ -18,6 +18,7 @@ namespace Weathering.Upkeep
         private int generatedUpTo = -1;
         private RestoreZone zone;
         private int autoCursor;
+        private readonly AutoOrders autoOrders = new AutoOrders();
         private Dictionary<int, int> saved, savedOrigins, savedLandings, savedBridges;
         private bool listening;
 
@@ -55,6 +56,18 @@ namespace Weathering.Upkeep
         internal RestoreZone Zone
         {
             get { return zone ?? (zone = new RestoreZone(map)); }
+        }
+
+        internal AutoOrders Auto
+        {
+            get { return autoOrders; }
+        }
+
+        internal static bool AutoWanted(Thing thing)
+        {
+            if (thing == null || !thing.Spawned) return false;
+            MapComponent_WeatheringUpkeep component = For(thing.Map);
+            return component != null && AutoRestore.Wanted(component.map, component.zone, component.autoOrders, thing);
         }
 
         internal static int BridgeLaidTick(Map map, IntVec3 cell)
@@ -138,6 +151,7 @@ namespace Weathering.Upkeep
 
         private void OnDespawned(Building building)
         {
+            autoOrders.Remove(building);
             if (building == null || !building.BeingTransportedOnGravship) return;
             Despawns++;
             try
@@ -220,6 +234,7 @@ namespace Weathering.Upkeep
         internal void Restore(Building building)
         {
             ledger.Set(building.thingIDNumber, Find.TickManager.TicksGame);
+            autoOrders.Remove(building);
             MapDrawLayer_WeatheringDriver driver = MapDrawLayer_WeatheringDriver.For(map);
             if (driver != null) driver.Restored(building);
             Action<Building> restored = Restored;
@@ -230,7 +245,7 @@ namespace Weathering.Upkeep
         {
             try
             {
-                AutoRestore.Step(map, zone, ref autoCursor);
+                AutoRestore.Step(map, zone, autoOrders, ref autoCursor);
             }
             catch (Exception e)
             {

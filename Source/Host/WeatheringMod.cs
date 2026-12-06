@@ -54,10 +54,16 @@ namespace Weathering.Host
             EffectTuning.clean = settings.effectClean;
             MapComponent_WeatheringUpkeep.Restored = AmountTable.Forget;
             MapComponent_WeatheringUpkeep.EachFrame = EffectsSwitch.Frame;
-            AutoRestore.AmountOf = AmountTable.For;
+            AutoRestore.AmountOf = ShownAmounts;
 
             Log.Message("[Weathering] " + VersionText() + " loaded.");
             LongEventHandler.ExecuteWhenFinished(Warm);
+        }
+
+        private static Amounts ShownAmounts(Building building)
+        {
+            Place place;
+            return Weatherable.MostOpenPlace(building, out place) ? AmountTable.At(building, place) : default(Amounts);
         }
 
         internal static double WarmMs;

@@ -13,6 +13,7 @@ namespace Weathering.Effects
         private sealed class Table
         {
             public readonly Dictionary<int, Amounts> amounts = new Dictionary<int, Amounts>();
+            public readonly Dictionary<int, Amounts> placed = new Dictionary<int, Amounts>();
             public int epoch = int.MinValue;
             public int version = int.MinValue;
             public int serial = int.MinValue;
@@ -51,6 +52,7 @@ namespace Weathering.Effects
             int epoch = Schedule.Epoch(ticks != null ? ticks.TicksGame : 0, period);
             if (epoch == table.epoch && Tuning.Version == table.version && serial == table.serial) return;
             lock (gate) table.amounts.Clear();
+            table.placed.Clear();
             table.epoch = epoch;
             table.version = Tuning.Version;
             table.serial = serial;
@@ -87,6 +89,33 @@ namespace Weathering.Effects
             return amounts;
         }
 
+        internal static Amounts At(Building building, Place place)
+        {
+            Map map = building.Map;
+            if (map == null || working || !UnityData.IsInMainThread) return default(Amounts);
+            Table table = Of(map);
+            Enter(table, map);
+            Lookups++;
+            Amounts amounts;
+            int key = Places.Key(building.thingIDNumber, place);
+            if (table.placed.TryGetValue(key, out amounts)) return amounts;
+            working = true;
+            try
+            {
+                amounts = Weatherable.KindOf(building.def) == Weatherable.Kind.None
+                    ? default(Amounts)
+                    : WeatheringModel.AmountsFor(building, place, table.facts, table.epochTick);
+                amounts.soot = 0;
+            }
+            finally
+            {
+                working = false;
+            }
+            Computed++;
+            table.placed[key] = amounts;
+            return amounts;
+        }
+
         private static Amounts Elsewhere(Map map, int id)
         {
             Table table;
@@ -101,8 +130,9 @@ namespace Weathering.Effects
             Map map = building != null ? building.Map : null;
             if (map == null) return;
             Table table;
-            if (tables.TryGetValue(map, out table))
-                lock (gate) table.amounts.Remove(building.thingIDNumber);
+            if (!tables.TryGetValue(map, out table)) return;
+            lock (gate) table.amounts.Remove(building.thingIDNumber);
+            for (int p = 0; p < Places.Count; p++) table.placed.Remove(Places.Key(building.thingIDNumber, (Place)p));
         }
 
         internal static int EpochNow()

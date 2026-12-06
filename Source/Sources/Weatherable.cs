@@ -127,6 +127,32 @@ namespace Weathering.Sources
             }
         }
 
+        internal static bool MostOpenPlace(Building building, out Place place)
+        {
+            place = Place.Indoor;
+            Map map = building.Map;
+            if (map == null) return false;
+            Kind kind = KindOf(building.def);
+            if (kind == Kind.Wall && (building.def.IsWall || (TilesKnown(building) && Stamped(building))))
+            {
+                int sky, soil, indoor;
+                SidesByPlace(building, ExposedSides(building), out sky, out soil, out indoor);
+                if (sky != 0) place = Place.Sky;
+                else if (soil != 0) place = Place.IndoorSoil;
+                else if (indoor == 0) return false;
+                return true;
+            }
+            if (kind == Kind.Door)
+            {
+                Place plus, minus;
+                DoorPlaces(building, out plus, out minus);
+                place = plus < minus ? plus : minus;
+                return true;
+            }
+            place = PlaceOf(map, building.Position);
+            return true;
+        }
+
         internal static int FloorSides(Building building, int sides)
         {
             if (sides == 0) return 0;

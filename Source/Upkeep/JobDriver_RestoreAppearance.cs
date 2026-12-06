@@ -61,7 +61,14 @@ namespace Weathering.Upkeep
             }
             else
             {
-                if (def != null) this.FailOnThingMissingDesignation(TargetIndex.A, def);
+                AddEndCondition(delegate
+                {
+                    if (job.ignoreDesignations) return JobCondition.Ongoing;
+                    Thing thing = job.targetA.Thing;
+                    if (thing == null || !thing.Spawned) return JobCondition.Incompletable;
+                    if (def != null && thing.Map.designationManager.DesignationOn(thing, def) != null) return JobCondition.Ongoing;
+                    return MapComponent_WeatheringUpkeep.AutoWanted(thing) ? JobCondition.Ongoing : JobCondition.Incompletable;
+                });
                 this.FailOnDespawnedNullOrForbidden(TargetIndex.A);
                 yield return Toils_Goto.GotoThing(TargetIndex.A, PathEndMode.Touch);
             }
