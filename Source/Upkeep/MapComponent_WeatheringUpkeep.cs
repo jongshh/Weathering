@@ -15,6 +15,9 @@ namespace Weathering.Upkeep
         private readonly CleanLedger ledger = new CleanLedger();
         private readonly ShipLedger ship = new ShipLedger();
         private readonly CleanLedger bridges = new CleanLedger();
+        private int generatedUpTo = -1;
+        private RestoreZone zone;
+        private int autoCursor;
         private Dictionary<int, int> saved, savedOrigins, savedLandings, savedBridges;
         private bool listening;
 
@@ -47,6 +50,11 @@ namespace Weathering.Upkeep
         internal int BridgeCount
         {
             get { return bridges.Count; }
+        }
+
+        internal RestoreZone Zone
+        {
+            get { return zone ?? (zone = new RestoreZone(map)); }
         }
 
         internal static int BridgeLaidTick(Map map, IntVec3 cell)
@@ -94,6 +102,29 @@ namespace Weathering.Upkeep
         {
             MapComponent_WeatheringUpkeep component = For(building.Map);
             return component != null && component.ship.Count > 0 ? component.ship.LandedOf(building.thingIDNumber, building.spawnedTick) : ShipLedger.None;
+        }
+
+        internal static int GeneratedUpTo(Map map)
+        {
+            MapComponent_WeatheringUpkeep component = For(map);
+            return component != null ? component.generatedUpTo : -1;
+        }
+
+        public override void MapGenerated()
+        {
+            try
+            {
+                int highest = 0;
+                List<Thing> things = map.listerThings.AllThings;
+                for (int i = 0; i < things.Count; i++)
+                    if (things[i].thingIDNumber > highest) highest = things[i].thingIDNumber;
+                generatedUpTo = highest;
+            }
+            catch (Exception e)
+            {
+                generatedUpTo = -1;
+                Log.ErrorOnce("[Weathering] Noting what a map was made with failed. What is put down at the tick the map was made counts as a ruin: " + e, 0x57580901);
+            }
         }
 
         public override void FinalizeInit()
@@ -197,7 +228,16 @@ namespace Weathering.Upkeep
 
         public override void MapComponentUpdate()
         {
+            try
+            {
+                AutoRestore.Step(map, zone, ref autoCursor);
+            }
+            catch (Exception e)
+            {
+                Log.ErrorOnce("[Weathering] Looking for buildings to restore automatically failed: " + e, 0x57580903);
+            }
             if (map != Find.CurrentMap) return;
+            if (zone != null) zone.Update();
             RestoreGizmo.Keep();
             Action<Map> each = EachFrame;
             if (each == null) return;
@@ -209,6 +249,12 @@ namespace Weathering.Upkeep
             {
                 Log.ErrorOnce("[Weathering] The per-frame step of the effects failed: " + e, 0x57580530);
             }
+        }
+
+        public override void MapComponentOnGUI()
+        {
+            if (map != Find.CurrentMap) return;
+            RestoreGizmo.Key();
         }
 
         internal void RestoreBridge(IntVec3 cell)
@@ -289,6 +335,8 @@ namespace Weathering.Upkeep
             Scribe_Collections.Look(ref savedOrigins, "shipOrigin", LookMode.Value, LookMode.Value);
             Scribe_Collections.Look(ref savedLandings, "shipLanded", LookMode.Value, LookMode.Value);
             Scribe_Collections.Look(ref savedBridges, "bridgeLaid", LookMode.Value, LookMode.Value);
+            Scribe_Values.Look(ref generatedUpTo, "generatedUpTo", -1);
+            if (Scribe.mode == LoadSaveMode.LoadingVars || (Scribe.mode == LoadSaveMode.Saving && zone != null)) Zone.ExposeData();
             if (Scribe.mode == LoadSaveMode.PostLoadInit)
             {
                 ledger.Replace(saved);

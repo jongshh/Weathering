@@ -17,6 +17,7 @@ namespace Weathering.Upkeep
             soundDragChanged = SoundDefOf.Designate_DragStandard_Changed;
             useMouseIcon = true;
             soundSucceeded = SoundDefOf.Designate_Claim;
+            hotKey = UpkeepDefs.Key;
         }
 
         protected override DesignationDef Designation

@@ -46,6 +46,7 @@ namespace Weathering.Host
             MapFacts.ShipOrigin = MapComponent_WeatheringUpkeep.ShipOrigin;
             MapFacts.ShipLanded = MapComponent_WeatheringUpkeep.ShipLanded;
             MapFacts.BridgeLaidTick = MapComponent_WeatheringUpkeep.BridgeLaidTick;
+            MapFacts.GeneratedUpTo = MapComponent_WeatheringUpkeep.GeneratedUpTo;
             Push();
             EffectTuning.bench = settings.effectBench;
             EffectTuning.door = settings.effectDoor;
@@ -53,6 +54,7 @@ namespace Weathering.Host
             EffectTuning.clean = settings.effectClean;
             MapComponent_WeatheringUpkeep.Restored = AmountTable.Forget;
             MapComponent_WeatheringUpkeep.EachFrame = EffectsSwitch.Frame;
+            AutoRestore.AmountOf = AmountTable.For;
 
             Log.Message("[Weathering] " + VersionText() + " loaded.");
             LongEventHandler.ExecuteWhenFinished(Warm);
@@ -138,6 +140,8 @@ namespace Weathering.Host
         {
             UpkeepSwitch.Enabled = settings.restoreOrder;
             RestoreGizmo.Wanted = settings.restoreGizmo;
+            AutoRestore.Mode = settings.autoRestore == AutoRestore.Home || settings.autoRestore == AutoRestore.Zone ? settings.autoRestore : AutoRestore.Off;
+            AutoRestore.Threshold = Mathf.Clamp(settings.autoThreshold, AutoRule.Least, AutoRule.Most);
             MapDrawLayer_WeatheringDriver.HideThingsBeyond = settings.HideThingsBeyond;
             EffectTuning.benchStrength = settings.effectBenchStrength;
             EffectTuning.doorStrength = settings.effectDoorStrength;

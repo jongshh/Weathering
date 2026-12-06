@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using RimWorld;
+using UnityEngine;
 using Verse;
 
 namespace Weathering.Upkeep
@@ -15,6 +16,44 @@ namespace Weathering.Upkeep
         private static bool seenWanted;
 
         internal static bool Present;
+        internal static bool PressNow;
+
+        internal static void Key()
+        {
+            try
+            {
+                KeyBindingDef key = UpkeepDefs.Key;
+                if (key == null || !UpkeepSwitch.Enabled || UpkeepDefs.Designation == null) return;
+                bool pressed = PressNow;
+                PressNow = false;
+                if (!pressed)
+                {
+                    Event now = Event.current;
+                    if (now == null || now.type != EventType.KeyDown) return;
+                    if (GUIUtility.keyboardControl != 0 || Find.WindowStack.AnyWindowAbsorbingAllInput) return;
+                    if (!key.KeyDownEvent) return;
+                }
+                DesignatorManager manager = Find.DesignatorManager;
+                if (manager == null || manager.SelectedDesignator is Designator_RestoreAppearance) return;
+                if (tool == null) tool = new Designator_RestoreAppearance();
+                if (Current.Game != null && Current.Game.Rules != null && !Current.Game.Rules.DesignatorAllowed(tool)) return;
+                if (!pressed && Wanted)
+                {
+                    List<object> selected = Find.Selector.SelectedObjectsListForReading;
+                    for (int i = 0; i < selected.Count; i++)
+                    {
+                        var thing = selected[i] as Thing;
+                        if (thing != null && tool.CanDesignateThing(thing).Accepted) return;
+                    }
+                }
+                manager.Select(tool);
+                if (!pressed) Event.current.Use();
+            }
+            catch (Exception e)
+            {
+                Log.ErrorOnce("[Weathering] The key of the Restore Appearance order failed: " + e, 0x57580902);
+            }
+        }
 
         internal static void Keep()
         {

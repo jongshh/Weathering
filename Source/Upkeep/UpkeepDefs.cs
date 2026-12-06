@@ -10,6 +10,7 @@ namespace Weathering.Upkeep
 
         private static DesignationDef designation, bridgeDesignation;
         private static JobDef job;
+        private static KeyBindingDef key;
 
         internal static DesignationDef Designation
         {
@@ -24,6 +25,11 @@ namespace Weathering.Upkeep
         internal static JobDef Job
         {
             get { return job ?? (job = DefDatabase<JobDef>.GetNamedSilentFail(Name)); }
+        }
+
+        internal static KeyBindingDef Key
+        {
+            get { return key ?? (key = DefDatabase<KeyBindingDef>.GetNamedSilentFail(Name)); }
         }
     }
 

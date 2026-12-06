@@ -17,6 +17,7 @@ namespace Weathering.Model
         internal static float? DrynessOverride;
         internal static float? HeatOverride;
         internal static bool? AirlessOverride;
+        internal static bool? UndergroundOverride;
         internal static Aftermath? AftermathOverride;
 
         internal static Func<ThingDef, float> StuffRust = null;
@@ -24,6 +25,13 @@ namespace Weathering.Model
         internal static Func<ThingDef, bool> RustFromCost = null;
 
         internal static Func<Building, Amounts, Amounts> Adjust = null;
+
+        internal static bool Allowed(Place place, Owner owner, MapFacts facts)
+        {
+            Tuning tuning = Tuning.Current;
+            if (PlaceRule.AllOn(tuning)) return true;
+            return PlaceRule.Owned(owner, tuning) && PlaceRule.Allowed(place, AirlessOverride ?? facts.airless, UndergroundOverride ?? facts.underground, tuning);
+        }
 
         internal static Amounts AmountsFor(Building building, Place place, MapFacts facts, int epochTick)
         {
@@ -40,6 +48,7 @@ namespace Weathering.Model
                 if (!tuning.soot) amounts.soot = 0;
                 if (!tuning.rust) amounts.rust = 0;
                 if (!tuning.dust) amounts.dust = 0;
+                if (!Allowed(place, Weatherable.OwnerOf(building), facts)) amounts = default(Amounts);
             }
             else
             {
@@ -60,7 +69,7 @@ namespace Weathering.Model
                 if (!tuning.moss) amounts.moss = 0;
                 if (!tuning.grime) amounts.grime = 0;
                 if (!tuning.dust) amounts.dust = 0;
-                return amounts;
+                return Allowed(place, Weatherable.OwnerOf(map), facts) ? amounts : default(Amounts);
             }
             Func<Map, IntVec3, int> noted = MapFacts.BridgeLaidTick;
             int laid = noted != null ? noted(map, cell) : -1;
@@ -86,6 +95,8 @@ namespace Weathering.Model
                 warmth = WarmthOverride ?? facts.warmth,
                 dryness = DrynessOverride ?? facts.dryness,
                 heat = HeatOverride ?? facts.heat,
+                airless = AirlessOverride ?? facts.airless,
+                underground = UndergroundOverride ?? facts.underground,
                 material = true,
                 mossFactor = made.moss,
                 grimeFactor = made.grime,
@@ -112,6 +123,11 @@ namespace Weathering.Model
             Tuning tuning = Tuning.Current;
             if (!tuning.enabled || !tuning.soot) return 0;
             if (SootFacts.HearthHeat(thing.def) > 0f) return 0;
+            if (!PlaceRule.AllOn(tuning))
+            {
+                Map on = thing.Map;
+                if (on != null && at.InBounds(on) && !Allowed(on.roofGrid.Roofed(at) ? Place.Indoor : Place.Sky, Weatherable.OwnerOf(thing), facts)) return 0;
+            }
             byte value;
             Amounts? forced = Forced;
             if (forced.HasValue)
@@ -283,6 +299,7 @@ namespace Weathering.Model
                 heat = HeatOverride ?? facts.heat,
                 burning = BuildingState.Burning(building),
                 airless = AirlessOverride ?? facts.airless,
+                underground = UndergroundOverride ?? facts.underground,
                 rustFactor = made.rust,
                 material = true,
                 mossFactor = made.moss,

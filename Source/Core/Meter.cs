@@ -21,7 +21,8 @@ namespace Weathering.Core
         internal const int Search = 4;
         internal const int Cache = 5;
         internal const int Pump = 6;
-        internal const int Count = 7;
+        internal const int Auto = 7;
+        internal const int Count = 8;
 
         internal const int PartScan = 0, PartSoot = 1, PartObjects = 2, PartWalls = 3, PartFloors = 4, PartFinalize = 5, PartCount = 6;
 

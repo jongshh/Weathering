@@ -12,6 +12,8 @@ namespace Weathering.Host
         private const int Groups = 9;
 
         private static readonly string[] KindKeys = { null, "WX_KindWood", "WX_KindStone", "WX_KindRustingMetal", "WX_KindMetal", "WX_KindFabric", "WX_KindLeather" };
+        private static readonly string[] PlaceKeys = { "WX_PlaceOutdoor", "WX_PlaceIndoor", "WX_PlaceSpace", "WX_PlaceUnderground", "WX_PlacePlayer" };
+        private static readonly string[] AutoKeys = { "WX_AutoOff", "WX_AutoHome", "WX_AutoZone" };
 
         private static Vector2 scroll;
         private static float viewHeight = 900f;
@@ -45,6 +47,7 @@ namespace Weathering.Host
             s.updateDays = choices[Mathf.Clamp(Mathf.RoundToInt(picked), 0, choices.Length - 1)];
             s.hideFarZoom = Slider(box, "WX_HideFar", s.hideFarZoom, WeatheringSettings.HideFarLeast, WeatheringSettings.HideFarNever, 3f,
                 s.hideFarZoom >= WeatheringSettings.HideFarNever ? "WX_HideFarNever".Translate() : "WX_HideFarFrom".Translate(s.hideFarZoom.ToString("0")));
+            Places(box, s);
             End(list, box, 0);
 
             box = Begin(list, 1, "WX_SectionMarks");
@@ -69,6 +72,8 @@ namespace Weathering.Host
             box = Begin(list, 4, "WX_SectionOrders");
             Check(box, "WX_RestoreOrder", ref s.restoreOrder);
             Check(box, "WX_RestoreGizmo", ref s.restoreGizmo);
+            s.autoRestore = Choice(box, "WX_AutoRestore", s.autoRestore, AutoKeys);
+            s.autoThreshold = Slider(box, "WX_AutoThreshold", Mathf.Clamp(s.autoThreshold, AutoRule.Least, AutoRule.Most), AutoRule.Least, AutoRule.Most, 0.05f, Percent(s.autoThreshold));
             End(list, box, 4);
 
             box = Begin(list, 5, "WX_SectionEffects");
@@ -161,6 +166,60 @@ namespace Weathering.Host
             Widgets.Label(new Rect(row.x, row.y, LabelWidth, row.height), key.Translate());
             Text.Anchor = TextAnchor.UpperLeft;
             return Bar(new Rect(row.x + LabelWidth, row.y, row.width - LabelWidth, row.height), value, min, max, step, shown);
+        }
+
+        private static void Places(Listing_Standard list, WeatheringSettings s)
+        {
+            Rect row = list.GetRect(RowHeight);
+            Widgets.DrawHighlightIfMouseover(row);
+            var name = new Rect(row.x, row.y, LabelWidth, row.height);
+            TooltipHandler.TipRegion(name, "WX_PlacesTip".Translate());
+            Text.Anchor = TextAnchor.MiddleLeft;
+            Widgets.Label(name, "WX_Places".Translate());
+            Text.Anchor = TextAnchor.UpperLeft;
+            float room = row.width - LabelWidth, spare = room;
+            for (int i = 0; i < PlaceKeys.Length; i++) spare -= PlaceWidth(i);
+            float even = spare < 0f ? room / PlaceKeys.Length : -1f;
+            float gap = spare < 0f ? 0f : spare / PlaceKeys.Length;
+            float x = row.x + LabelWidth;
+            x = Place(row, 0, x, even, gap, ref s.placeOutdoor);
+            x = Place(row, 1, x, even, gap, ref s.placeIndoor);
+            x = Place(row, 2, x, even, gap, ref s.placeSpace);
+            x = Place(row, 3, x, even, gap, ref s.placeUnderground);
+            Place(row, 4, x, even, gap, ref s.playerOwned);
+        }
+
+        private static float PlaceWidth(int column)
+        {
+            return Text.CalcSize(PlaceKeys[column].Translate()).x + 10f + 24f;
+        }
+
+        private static float Place(Rect row, int column, float x, float even, float gap, ref bool value)
+        {
+            var at = new Rect(x, row.y, even >= 0f ? even - 14f : PlaceWidth(column), row.height);
+            TooltipHandler.TipRegion(at, (PlaceKeys[column] + "Tip").Translate());
+            Widgets.CheckboxLabeled(at, PlaceKeys[column].Translate(), ref value, false, null, null, false, false);
+            return even >= 0f ? x + even : at.xMax + gap;
+        }
+
+        private static int Choice(Listing_Standard list, string key, int value, string[] keys)
+        {
+            Rect row = list.GetRect(RowHeight);
+            Widgets.DrawHighlightIfMouseover(row);
+            var name = new Rect(row.x, row.y, LabelWidth, row.height);
+            TooltipHandler.TipRegion(name, (key + "Tip").Translate());
+            Text.Anchor = TextAnchor.MiddleLeft;
+            Widgets.Label(name, key.Translate());
+            Text.Anchor = TextAnchor.UpperLeft;
+            float cell = (row.width - LabelWidth) / keys.Length;
+            if (value < 0 || value >= keys.Length) value = 0;
+            for (int i = 0; i < keys.Length; i++)
+            {
+                var at = new Rect(row.x + LabelWidth + i * cell, row.y + (row.height - 24f) / 2f, cell - 14f, 24f);
+                TooltipHandler.TipRegion(at, (keys[i] + "Tip").Translate());
+                if (Widgets.RadioButtonLabeled(at, keys[i].Translate(), value == i, false)) value = i;
+            }
+            return value;
         }
 
         private const float MarkNameWidth = 190f;

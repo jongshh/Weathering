@@ -30,6 +30,12 @@ namespace Weathering.Core
         public float[] materialDust = (float[])MaterialRule.DefaultDust.Clone();
         public float materialRust = MaterialRule.DefaultRust;
 
+        public bool placeSky = true;
+        public bool placeIndoor = true;
+        public bool placeSpace = true;
+        public bool placeUnderground = true;
+        public bool playerOwned = true;
+
         public float cap = 1f;
         public float settlementDaysMin = 30f;
         public float settlementDaysMax = 120f;

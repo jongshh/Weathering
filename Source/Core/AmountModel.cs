@@ -14,6 +14,7 @@ namespace Weathering.Core
         public float heat;
         public bool burning;
         public bool airless;
+        public bool underground;
         public float rustFactor;
         public bool material;
         public float mossFactor;
@@ -77,6 +78,7 @@ namespace Weathering.Core
         internal static Amounts Compute(AmountInput input, Tuning tuning)
         {
             if (!tuning.enabled) return default(Amounts);
+            if (!PlaceRule.Allowed(input.place, input.airless, input.underground, tuning) || !PlaceRule.Owned(input.owner, tuning)) return default(Amounts);
 
             float cap = Clamp01(tuning.cap);
             if (cap <= 0f) return default(Amounts);

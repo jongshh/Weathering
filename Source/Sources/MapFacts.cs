@@ -17,7 +17,9 @@ namespace Weathering.Sources
         internal readonly float dryness;
         internal readonly float heat;
         internal readonly bool airless;
+        internal readonly bool underground;
         internal readonly int generationTick;
+        private int generatedUpTo = -1;
         internal readonly float settlementUnit;
 
         internal float SettlementDays()
@@ -27,9 +29,10 @@ namespace Weathering.Sources
 
         private CreationIndex creation;
 
-        private MapFacts(Map map, float wetness, float warmth, float dryness, float heat, bool airless)
+        private MapFacts(Map map, float wetness, float warmth, float dryness, float heat, bool airless, bool underground)
         {
             this.airless = airless;
+            this.underground = underground;
             this.map = map;
             this.wetness = wetness;
             this.warmth = warmth;
@@ -42,9 +45,11 @@ namespace Weathering.Sources
         internal static MapFacts Read(Map map)
         {
             float wetness = 0.5f, warmth = 1f, dryness = 0f, heat = 0f;
-            bool airless = false;
+            bool airless = false, underground = false;
             try
             {
+                MapGeneratorDef made = map.generatorDef;
+                underground = made != null && made.isUnderground;
                 Tile tile = map.TileInfo;
                 if (tile != null)
                 {
@@ -58,10 +63,12 @@ namespace Weathering.Sources
             {
                 Log.ErrorOnce("[Weathering] Reading the climate of a map failed: " + e, 0x57580004);
             }
-            return new MapFacts(map, wetness, warmth, dryness, heat, airless);
+            return new MapFacts(map, wetness, warmth, dryness, heat, airless, underground);
         }
 
         internal static Func<Building, int> RestoredTick;
+
+        internal static Func<Map, int> GeneratedUpTo;
 
         internal static Func<Map, IntVec3, int> BridgeLaidTick;
 
@@ -127,10 +134,14 @@ namespace Weathering.Sources
         internal bool PlacedWithMap(Building building, int spawnTick)
         {
             if (CameByShip(building)) return ShipLedger.IsAncient(spawnTick);
-            if (spawnTick <= generationTick) return true;
             if (spawnTick > generationTick + PlacedWithMapWindow) return false;
+            if (generatedUpTo < 0)
+            {
+                Func<Map, int> noted = GeneratedUpTo;
+                if (noted != null) generatedUpTo = noted(map);
+            }
             Faction owner = building.Faction;
-            return owner == null || !owner.IsPlayer;
+            return AgeRule.WithMap(spawnTick, generationTick, building.thingIDNumber, generatedUpTo, owner != null && owner.IsPlayer, PlacedWithMapWindow);
         }
 
         private CreationIndex BuildCreationIndex()

@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using Verse;
 using Weathering.Core;
+using Weathering.Upkeep;
 
 namespace Weathering.Host
 {
@@ -21,6 +22,8 @@ namespace Weathering.Host
         public float daysToFull = DaysToFullDefault;
         public int updateDays = 15;
         public float cap = 1f;
+        public bool placeOutdoor = true, placeIndoor = true, placeSpace = true, placeUnderground = true;
+        public bool playerOwned = true;
         public bool restoreOrder = true;
         public float hideFarZoom = HideFarDefault;
         internal const float HideFarDefault = 36f, HideFarLeast = 12f, HideFarNever = 123f;
@@ -29,6 +32,9 @@ namespace Weathering.Host
 
         internal float HideThingsBeyond { get { return hideFarZoom >= HideFarNever ? 0f : Mathf.Max(HideFarLeast, hideFarZoom); } }
         public bool restoreGizmo = true;
+        internal const int AutoRestoreDefault = AutoRestore.Zone;
+        public int autoRestore = AutoRestoreDefault;
+        public float autoThreshold = AutoRule.Default;
         public bool effectBench, effectDoor, effectBeauty, effectClean;
         public float effectBenchStrength = 1f, effectDoorStrength = 1f, effectBeautyStrength = 1f, effectCleanStrength = 1f;
         public bool rimTalkContext = true;
@@ -66,9 +72,16 @@ namespace Weathering.Host
             Scribe_Values.Look(ref daysToFull, "daysToFull", DaysToFullDefault);
             Scribe_Values.Look(ref updateDays, "updateDays", 15);
             Scribe_Values.Look(ref cap, "cap", 1f);
+            Scribe_Values.Look(ref placeOutdoor, "placeOutdoor", true);
+            Scribe_Values.Look(ref placeIndoor, "placeIndoor", true);
+            Scribe_Values.Look(ref placeSpace, "placeSpace", true);
+            Scribe_Values.Look(ref placeUnderground, "placeUnderground", true);
+            Scribe_Values.Look(ref playerOwned, "playerOwned", true);
             Scribe_Values.Look(ref restoreOrder, "restoreOrder", true);
             Scribe_Values.Look(ref hideFarZoom, "hideFarZoom", HideFarDefault);
             Scribe_Values.Look(ref restoreGizmo, "restoreGizmo", true);
+            Scribe_Values.Look(ref autoRestore, "autoRestore", AutoRestoreDefault);
+            Scribe_Values.Look(ref autoThreshold, "autoThreshold", AutoRule.Default);
             Scribe_Values.Look(ref effectBench, "effectBench", false);
             Scribe_Values.Look(ref effectDoor, "effectDoor", false);
             Scribe_Values.Look(ref effectBeauty, "effectBeauty", false);
@@ -116,9 +129,16 @@ namespace Weathering.Host
             daysToFull = fresh.daysToFull;
             updateDays = fresh.updateDays;
             cap = fresh.cap;
+            placeOutdoor = fresh.placeOutdoor;
+            placeIndoor = fresh.placeIndoor;
+            placeSpace = fresh.placeSpace;
+            placeUnderground = fresh.placeUnderground;
+            playerOwned = fresh.playerOwned;
             restoreOrder = fresh.restoreOrder;
             hideFarZoom = fresh.hideFarZoom;
             restoreGizmo = fresh.restoreGizmo;
+            autoRestore = fresh.autoRestore;
+            autoThreshold = fresh.autoThreshold;
             effectBench = fresh.effectBench;
             effectDoor = fresh.effectDoor;
             effectBeauty = fresh.effectBeauty;
@@ -180,6 +200,11 @@ namespace Weathering.Host
                 daysToFull = Mathf.Clamp(daysToFull, 30f, 600f),
                 updateDays = Mathf.Clamp(updateDays, 1, 120),
                 cap = Mathf.Clamp01(cap),
+                placeSky = placeOutdoor,
+                placeIndoor = placeIndoor,
+                placeSpace = placeSpace,
+                placeUnderground = placeUnderground,
+                playerOwned = playerOwned,
                 settlementDaysMin = Mathf.Clamp(Mathf.Min(settlementDaysMin, settlementDaysMax), 0f, 240f),
                 settlementDaysMax = Mathf.Clamp(Mathf.Max(settlementDaysMin, settlementDaysMax), 0f, 240f),
                 materialMoss = Limited(materialMoss, MaterialRule.DefaultMoss),
@@ -192,7 +217,7 @@ namespace Weathering.Host
         internal string Signature()
         {
             return enabled + "|" + moss + "|" + stain + "|" + rust + "|" + soot + "|" + mossStrength + "|" + stainStrength + "|" + rustStrength + "|" + sootStrength + "|" + dust + "|" + dustStrength
-                + "|" + daysToFull + "|" + updateDays + "|" + cap + "|" + settlementDaysMin + "|" + settlementDaysMax
+                + "|" + daysToFull + "|" + updateDays + "|" + cap + "|" + placeOutdoor + placeIndoor + placeSpace + placeUnderground + playerOwned + "|" + settlementDaysMin + "|" + settlementDaysMax
                 + "|" + string.Join(",", markDensity) + "|" + string.Join(",", markVivid)
                 + "|" + string.Join(",", materialMoss) + "|" + string.Join(",", materialGrime) + "|" + string.Join(",", materialDust) + "|" + materialRust;
         }

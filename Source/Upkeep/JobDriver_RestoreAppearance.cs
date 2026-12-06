@@ -82,6 +82,7 @@ namespace Weathering.Upkeep
             };
             work.defaultCompleteMode = ToilCompleteMode.Never;
             work.WithEffect(EffecterDefOf.Clean, TargetIndex.A);
+            work.PlaySustainerOrSound(() => SoundDefOf.Interact_CleanFilth);
             work.WithProgressBar(TargetIndex.A, () => totalWork > 0f ? 1f - workLeft / totalWork : 0f);
             yield return work;
 
