@@ -4,6 +4,7 @@ namespace Weathering.Core
     {
         public float ageDays;
         public bool ancient;
+        public float start;
         public bool shipped;
         public float landedDays;
         public Owner owner;
@@ -12,6 +13,9 @@ namespace Weathering.Core
         public float warmth;
         public float dryness;
         public float heat;
+        public bool sandless;
+        public float dryGround;
+        public float winter;
         public bool burning;
         public bool airless;
         public bool underground;
@@ -75,6 +79,8 @@ namespace Weathering.Core
             return low + (high - low) * Clamp01(unit);
         }
 
+        internal const float IvyPart = 0.5f;
+
         internal static Amounts Compute(AmountInput input, Tuning tuning)
         {
             if (!tuning.enabled) return default(Amounts);
@@ -95,6 +101,7 @@ namespace Weathering.Core
                 float since = input.landedDays > 0f ? input.landedDays : 0f;
                 growing.ageDays = input.ancient || since < input.ageDays ? since : input.ageDays;
                 growing.ancient = false;
+                growing.start = 0f;
             }
             float mossSpeed, mossShare, grimeSpeed, grimeShare, rustSpeed, rustShare, dustSpeed, dustShare;
             MaterialRule.Split(input.material ? input.mossFactor : 1f, out mossSpeed, out mossShare);
@@ -121,17 +128,20 @@ namespace Weathering.Core
             float rustBasis = rustShare > 0f && !rustless ? Basis(rusting, tuning, stainRate * rustSpeed, scale, stainCeiling) : 0f;
             float dustBasis = Basis(growing, tuning, DustRate(input.owner, input.place) * dustSpeed, scale, growthCeiling);
 
-            float moss = tuning.moss ? mossBasis * wet * Clamp01(input.warmth) * mossShare * intact * tuning.mossStrength : 0f;
+            float held = Clamp01(wet - (input.dryGround > 0f ? input.dryGround : 0f));
+            float moss = tuning.moss ? mossBasis * held * Clamp01(input.warmth) * mossShare * intact * tuning.mossStrength : 0f;
             float grime = tuning.grime ? grimeBasis * (0.5f + 0.5f * wet) * grimeShare * tuning.grimeStrength : 0f;
             float rust = tuning.rust ? rustBasis * (0.4f + 0.6f * wet) * rustShare * intact * tuning.rustStrength : 0f;
-            float dust = tuning.dust ? dustBasis * Clamp01(input.dryness) * Clamp01(input.heat) * dustShare * intact * tuning.dustStrength : 0f;
-            return new Amounts(Amounts.FromUnit(moss), Amounts.FromUnit(grime), 0, Amounts.FromUnit(rust), Amounts.FromUnit(dust));
+            float dust = tuning.dust && !input.sandless ? dustBasis * Clamp01(input.dryness) * Clamp01(input.heat) * dustShare * intact * tuning.dustStrength : 0f;
+            float ivy = tuning.ivy ? mossBasis * held * Clamp01(input.warmth) * Climate.IvyShare(wet, input.heat) * (1f - Clamp01(input.winter)) * IvyPart * mossShare * intact * tuning.ivyStrength : 0f;
+            return new Amounts(Amounts.FromUnit(moss), Amounts.FromUnit(grime), 0, Amounts.FromUnit(rust), Amounts.FromUnit(dust), Amounts.FromUnit(ivy));
         }
 
         private static float Basis(AmountInput input, Tuning tuning, float rate, float scale, float ceiling)
         {
             if (!(rate > 0f)) return 0f;
             float grown = input.ancient ? 1f : AgeCurve(tuning.daysToFull > 0f ? rate * input.ageDays / tuning.daysToFull : 1f);
+            if (!input.ancient && input.start > 0f) grown = input.start >= 1f ? 1f : input.start + (1f - input.start) * grown;
             float basis = Clamp01(scale * grown);
             return basis > ceiling ? ceiling : basis;
         }
@@ -152,7 +162,15 @@ namespace Weathering.Core
 
     internal static class Climate
     {
+        internal const int Months = 12;
+
         internal static void Read(float rainfall, float swampiness, float temperature, bool vacuum,
+            out float wetness, out float warmth, out float dryness, out float heat)
+        {
+            Read(rainfall, swampiness, temperature, null, vacuum, out wetness, out warmth, out dryness, out heat);
+        }
+
+        internal static void Read(float rainfall, float swampiness, float temperature, float[] months, bool vacuum,
             out float wetness, out float warmth, out float dryness, out float heat)
         {
             if (vacuum)
@@ -167,6 +185,46 @@ namespace Weathering.Core
             warmth = Warmth(temperature);
             dryness = Dryness(rainfall);
             heat = Heat(temperature);
+            float growing = GrowingShare(months), hot = HotShare(months);
+            if (growing > warmth) warmth = growing;
+            if (hot > heat) heat = hot;
+        }
+
+        internal static float GrowingShare(float[] months)
+        {
+            if (months == null || months.Length < Months) return 0f;
+            float sum = 0f;
+            for (int i = 0; i < Months; i++) sum += Clamp01(months[i] / 8f) * Clamp01((50f - months[i]) / 15f);
+            return Clamp01(sum / (Months / 2));
+        }
+
+        internal const float HotFrom = 0f, HotFull = 15f;
+
+        internal static float HotShare(float[] months)
+        {
+            if (months == null || months.Length < Months) return 0f;
+            float sum = 0f;
+            for (int i = 0; i < Months; i++) sum += Clamp01((months[i] - HotFrom) / (HotFull - HotFrom));
+            return Clamp01(sum / (Months / 2));
+        }
+
+        internal const float SandHolds = 0.5f;
+
+        internal static float GroundWetness(float rainfall, float swampiness, bool sandy)
+        {
+            float wetness = Wetness(rainfall, swampiness);
+            return sandy ? wetness * SandHolds : wetness;
+        }
+
+        internal const float WinterNone = -35f, WinterAll = -5f;
+
+        internal static float WinterShare(float[] months)
+        {
+            if (months == null || months.Length < Months) return 1f;
+            float coldest = months[0];
+            for (int i = 1; i < Months; i++)
+                if (months[i] < coldest) coldest = months[i];
+            return Clamp01((coldest - WinterNone) / (WinterAll - WinterNone));
         }
 
         internal static float Wetness(float rainfall, float swampiness)
@@ -182,6 +240,11 @@ namespace Weathering.Core
         internal static float Heat(float temperature)
         {
             return Clamp01(temperature / 15f);
+        }
+
+        internal static float IvyShare(float wetness, float heat)
+        {
+            return (0.6f + 0.4f * Clamp01(heat)) * (0.75f + 0.25f * Clamp01(wetness));
         }
 
         internal static float Warmth(float temperature)

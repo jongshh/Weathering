@@ -12,7 +12,7 @@ namespace Weathering.Core
 
     internal static class StampPlan
     {
-        internal const int Max = 40;
+        internal const int Max = 56;
 
         internal const int EdgeFirst = 0, EdgeCount = 12;
         internal const int CornerFirst = 12, CornerCount = 6;
@@ -25,7 +25,38 @@ namespace Weathering.Core
         internal const int DustEdgeFirst = 60, DustEdgeCount = 6;
         internal const int DustCornerFirst = 66, DustCornerCount = 3;
         internal const int FloorDustFirst = 69, FloorDustCount = 3;
-        internal const int TileCount = 72;
+        internal const int MoundFirst = 72, MoundCount = 4;
+        internal const int TileCount = 76;
+        internal const int IvyShift = 160;
+        internal const int IvyEdgeFirst = EdgeFirst + IvyShift, IvyCornerFirst = CornerFirst + IvyShift, IvyThickFirst = ThickFirst + IvyShift;
+        internal const int IvyFloorFirst = FloorMossFirst + IvyShift;
+        internal const int IvyCoverFirst = 208, IvyCoverStages = 3, IvyCoverEach = 4;
+        internal const int CoverMax = 3;
+        internal const float CoverFrom = 0.30f, CoverSpread = 0.16f;
+
+        internal static bool IsIvyCoverTile(int tile)
+        {
+            return tile >= IvyCoverFirst && tile < IvyCoverFirst + IvyCoverStages * IvyCoverEach;
+        }
+
+        internal static int BuildCover(float ivy, int seed, Stamp[] buffer)
+        {
+            int count = 0;
+            for (int stage = 0; stage < IvyCoverStages; stage++)
+            {
+                uint h = Hash.Mix(seed, 860 + stage);
+                float threshold = (stage == 0 ? CoverFrom : stage == 1 ? 0.52f : 0.74f) + CoverSpread * Hash.Unit(h);
+                count = Add(buffer, count, IvyCoverFirst + stage * IvyCoverEach + Pick(h, IvyCoverEach), Turns(h), Bit(h, 16), Channel.Ivy, ivy, threshold, h);
+            }
+            return count;
+        }
+
+        internal const float IvyReach = 0.22f;
+
+        internal static bool Reaches(int tile)
+        {
+            return IsIvyCoverTile(tile) || (tile >= IvyEdgeFirst && tile < IvyThickFirst + ThickCount);
+        }
 
         internal static AtlasLayout Layout
         {
@@ -41,6 +72,11 @@ namespace Weathering.Core
         }
 
         internal static int Build(int exposed, float moss, float grime, float rust, float dust, int seed, Stamp[] buffer)
+        {
+            return Build(exposed, moss, grime, rust, dust, 0f, seed, buffer);
+        }
+
+        internal static int Build(int exposed, float moss, float grime, float rust, float dust, float ivy, int seed, Stamp[] buffer)
         {
             int count = 0;
 
@@ -91,6 +127,11 @@ namespace Weathering.Core
                 count = Rim(buffer, count, exposed, moss, seed, 200, Channel.Moss,
                     EdgeFirst, EdgeCount, ThickFirst, ThickCount, CornerFirst, CornerCount);
             }
+            if (ivy > 0f)
+            {
+                count = Rim(buffer, count, exposed, ivy, seed, 800, Channel.Ivy,
+                    IvyEdgeFirst, EdgeCount, IvyThickFirst, ThickCount, IvyCornerFirst, CornerCount);
+            }
             return count;
         }
 
@@ -109,7 +150,7 @@ namespace Weathering.Core
             return count;
         }
 
-        internal const int FloorMax = 7;
+        internal const int FloorMax = 12;
 
         internal static int BuildFloor(float moss, float grime, int openSides, int seed, Stamp[] buffer)
         {
@@ -117,6 +158,11 @@ namespace Weathering.Core
         }
 
         internal static int BuildFloor(float moss, float grime, float dust, int openSides, int seed, Stamp[] buffer)
+        {
+            return BuildFloor(moss, grime, dust, 0f, openSides, seed, buffer);
+        }
+
+        internal static int BuildFloor(float moss, float grime, float dust, float ivy, int openSides, int seed, Stamp[] buffer)
         {
             int count = 0;
             if (dust > 0f)
@@ -140,10 +186,21 @@ namespace Weathering.Core
                     count = Add(buffer, count, EdgeFirst + Pick(e, EdgeCount), side, Bit(e, 16), Channel.Moss, moss, 0.25f + 0.70f * Hash.Unit(e), e);
                 }
             }
+            if (ivy > 0f)
+            {
+                uint h = Hash.Mix(seed, 730);
+                count = Add(buffer, count, IvyFloorFirst + Pick(h, FloorMossCount), Turns(h), Bit(h, 16), Channel.Ivy, ivy, 0.40f + 1.70f * Hash.Unit(h), h);
+                for (int side = 0; side < 4; side++)
+                {
+                    if ((openSides & (1 << side)) == 0) continue;
+                    uint e = Hash.Mix(seed, 740 + side);
+                    count = Add(buffer, count, IvyEdgeFirst + Pick(e, EdgeCount), side, Bit(e, 16), Channel.Ivy, ivy, 0.25f + 0.70f * Hash.Unit(e), e);
+                }
+            }
             return count;
         }
 
-        internal const int SkirtMax = 5;
+        internal const int SkirtMax = 7;
 
         internal static int BuildSkirt(int side, float moss, float grime, float rust, int seed, Stamp[] buffer)
         {
@@ -151,6 +208,11 @@ namespace Weathering.Core
         }
 
         internal static int BuildSkirt(int side, float moss, float grime, float rust, float dust, int seed, Stamp[] buffer)
+        {
+            return BuildSkirt(side, moss, grime, rust, dust, 0f, seed, buffer);
+        }
+
+        internal static int BuildSkirt(int side, float moss, float grime, float rust, float dust, float ivy, int seed, Stamp[] buffer)
         {
             int toward = (side + 2) & 3;
             int salt = 600 + (side & 3) * 10;
@@ -178,6 +240,15 @@ namespace Weathering.Core
                 uint h1 = Hash.Mix(seed, salt + 3);
                 int second = (first + 1 + Pick(h1, EdgeCount - 1)) % EdgeCount;
                 count = Add(buffer, count, EdgeFirst + second, toward, Bit(h1, 16), Channel.Moss, moss, 0.55f + 0.40f * Hash.Unit(h1), h1);
+            }
+            if (ivy > 0f)
+            {
+                uint h = Hash.Mix(seed, salt + 6);
+                int first = Pick(h, EdgeCount);
+                count = Add(buffer, count, IvyEdgeFirst + first, toward, Bit(h, 16), Channel.Ivy, ivy, 0.15f + 0.65f * Hash.Unit(h), h);
+                uint h1 = Hash.Mix(seed, salt + 7);
+                int second = (first + 1 + Pick(h1, EdgeCount - 1)) % EdgeCount;
+                count = Add(buffer, count, IvyEdgeFirst + second, toward, Bit(h1, 16), Channel.Ivy, ivy, 0.55f + 0.40f * Hash.Unit(h1), h1);
             }
             return count;
         }

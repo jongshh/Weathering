@@ -107,7 +107,7 @@ namespace Weathering.Effects
         protected override float Apply(float value, Amounts amounts, Building building)
         {
             if (amounts.moss == 0 && amounts.grime == 0 && amounts.rust == 0) return value;
-            return EffectRule.Beauty(value, EffectRule.Worn(amounts.moss / 255f, amounts.grime / 255f, amounts.rust / 255f),
+            return EffectRule.Beauty(value, EffectRule.Worn(Math.Max(amounts.moss, amounts.ivy) / 255f, amounts.grime / 255f, amounts.rust / 255f),
                 EffectRule.ForWall(EffectTuning.beautyStrength, IsWall(building)));
         }
     }
@@ -119,7 +119,7 @@ namespace Weathering.Effects
         protected override float Apply(float value, Amounts amounts, Building building)
         {
             if (amounts.moss == 0 && amounts.grime == 0) return value;
-            return EffectRule.Cleanliness(value, EffectRule.Dirt(amounts.moss / 255f, amounts.grime / 255f),
+            return EffectRule.Cleanliness(value, EffectRule.Dirt(Math.Max(amounts.moss, amounts.ivy) / 255f, amounts.grime / 255f),
                 EffectRule.ForWall(EffectTuning.cleanStrength, IsWall(building)));
         }
     }

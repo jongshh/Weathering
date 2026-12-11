@@ -7,7 +7,8 @@ namespace Weathering.Core
         internal const int Soot = 2;
         internal const int Rust = 3;
         internal const int Dust = 4;
-        internal const int Count = 5;
+        internal const int Ivy = 5;
+        internal const int Count = 6;
 
         internal const byte MinVisible = 4;
     }
@@ -19,14 +20,16 @@ namespace Weathering.Core
         public byte soot;
         public byte rust;
         public byte dust;
+        public byte ivy;
 
-        public Amounts(byte moss, byte grime, byte soot, byte rust = 0, byte dust = 0)
+        public Amounts(byte moss, byte grime, byte soot, byte rust = 0, byte dust = 0, byte ivy = 0)
         {
             this.moss = moss;
             this.grime = grime;
             this.soot = soot;
             this.rust = rust;
             this.dust = dust;
+            this.ivy = ivy;
         }
 
         public bool Visible
@@ -34,7 +37,7 @@ namespace Weathering.Core
             get
             {
                 return moss >= Channel.MinVisible || grime >= Channel.MinVisible || soot >= Channel.MinVisible
-                    || rust >= Channel.MinVisible || dust >= Channel.MinVisible;
+                    || rust >= Channel.MinVisible || dust >= Channel.MinVisible || ivy >= Channel.MinVisible;
             }
         }
 

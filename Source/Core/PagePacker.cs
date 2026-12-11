@@ -37,8 +37,8 @@ namespace Weathering.Core
             {
                 padded[i] = OutlineMapGenerator.Never;
                 padded[i + 1] = OutlineMapGenerator.Never;
-                padded[i + 2] = OutlineMapGenerator.Never;
-                padded[i + 3] = OutlineMapGenerator.ToneBase;
+                padded[i + 2] = OutlineMapGenerator.Neither;
+                padded[i + 3] = OutlineMapGenerator.SandNever;
             }
             for (int y = 0; y < height; y++)
                 Buffer.BlockCopy(rgba, y * width * 4, padded, ((y + Border) * wide + Border) * 4, width * 4);

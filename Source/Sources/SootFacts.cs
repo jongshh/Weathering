@@ -111,6 +111,8 @@ namespace Weathering.Sources
                         if (building == null) continue;
                         IntVec3 at = HearthCell(map, building);
                         int lit = facts.SpawnTick(building);
+                        float began;
+                        bool aged = facts.Aged(building, ref lit, out began);
                         into.Add(new SootSource
                         {
                             cell = at,
@@ -118,7 +120,7 @@ namespace Weathering.Sources
                             reach = SootRule.Reach(pushed),
                             spawnTick = lit,
                             id = building.thingIDNumber,
-                            withMap = facts.PlacedWithMap(building, lit),
+                            withMap = aged,
                             room = at.InBounds(map) ? at.GetRoom(map) : null,
                         });
                     }

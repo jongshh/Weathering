@@ -67,11 +67,13 @@ namespace Weathering.Core
                     fresh.moss = (byte)(fresh.moss * kept + 0.5f);
                     fresh.rust = (byte)(fresh.rust * kept + 0.5f);
                     fresh.dust = (byte)(fresh.dust * kept + 0.5f);
+                    fresh.ivy = (byte)(fresh.ivy * kept + 0.5f);
                 }
                 if (before.amounts.moss < fresh.moss) fresh.moss = before.amounts.moss;
                 if (before.amounts.grime < fresh.grime) fresh.grime = before.amounts.grime;
                 if (before.amounts.rust < fresh.rust) fresh.rust = before.amounts.rust;
                 if (before.amounts.dust < fresh.dust) fresh.dust = before.amounts.dust;
+                if (before.amounts.ivy < fresh.ivy) fresh.ivy = before.amounts.ivy;
                 freshSides &= before.sides;
             }
             shown[id] = new Shown { amounts = fresh, sides = freshSides, health = startHealth };

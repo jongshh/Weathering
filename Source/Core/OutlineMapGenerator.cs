@@ -4,12 +4,14 @@ namespace Weathering.Core
 {
     internal static class OutlineMapGenerator
     {
-        internal const int Version = 7;
+        internal const int Version = 10;
 
         internal const byte Never = 255;
         internal const byte ToneBase = 204;
         internal const byte ToneShade = 143;
         internal const byte ToneSpeck = 250;
+        internal const byte SandFirst = 143, SandLast = 249, SandNever = 250;
+        internal const byte RustLast = 127, Neither = 128, SurfaceLast = 129, SurfaceFirst = 255;
 
         internal const float MossDepth = 0.17f;
         internal const float StainDepth = 0.14f;
@@ -23,8 +25,8 @@ namespace Weathering.Core
             {
                 rgba[i] = Never;
                 rgba[i + 1] = Never;
-                rgba[i + 2] = Never;
-                rgba[i + 3] = ToneBase;
+                rgba[i + 2] = Neither;
+                rgba[i + 3] = SandNever;
             }
             if (!(pixelsPerCell >= 8f)) return map;
 
@@ -179,6 +181,16 @@ namespace Weathering.Core
                 }
             }
 
+            float sandReach = Math.Max(deep * 1.05f + 1f, Math.Min(thickest, 0.45f * ppc));
+            float drift = 0.26f * ppc, grain = Math.Max(3f, 0.11f * ppc);
+            bool[] blank = outside;
+            if (own != null)
+            {
+                blank = new bool[w * h];
+                for (int i = 0; i < blank.Length; i++) blank[i] = !own[i];
+            }
+            float[] surface = Surfaces(source, x0, y0, w, h, blank, depth, ppc, salt);
+
             for (int y = 0; y < h; y++)
             {
                 for (int x = 0; x < w; x++)
@@ -188,10 +200,216 @@ namespace Weathering.Core
                     int o = map.Offset(x0 + x, y0 + y);
                     map.Rgba[o] = ToByte(moss[i]);
                     map.Rgba[o + 1] = ToByte(stain[i]);
-                    map.Rgba[o + 2] = ToByte(rust[i]);
-                    map.Rgba[o + 3] = tone[i];
+                    map.Rgba[o + 2] = rust[i] <= 1f ? RustByte(rust[i]) : outside[i] ? Neither : SurfaceByte(surface[i]);
+                    if (outside[i])
+                    {
+                        map.Rgba[o + 3] = SandNever;
+                        continue;
+                    }
+                    if (moss[i] <= 1f)
+                    {
+                        map.Rgba[o + 3] = tone[i];
+                        continue;
+                    }
+                    float d = depth[i] < DistanceField.Far ? depth[i] : sandReach;
+                    float lies = d <= deep
+                        ? SandEdge - (SandEdge - SandRim) * (deep > 0f ? d / deep : 1f)
+                        : SandRim - (SandRim - SandCore) * Math.Min(1f, (d - deep) / (sandReach - deep));
+                    float when = lies
+                        + SandDrift * (1f - Patch(x, y, drift, salt + 4))
+                        + SandGrain * (Patch(x, y, grain, salt + 6) - 0.5f);
+                    map.Rgba[o + 3] = SandByte(when);
                 }
             }
+        }
+
+        internal const float SandEdge = 0.92f, SandRim = 0.56f, SandCore = 0.04f, SandDrift = 0.34f, SandGrain = 0.10f;
+
+        internal static byte SandByte(float when)
+        {
+            if (when < 0.02f) when = 0.02f;
+            if (when > 0.97f) when = 0.97f;
+            return (byte)(SandFirst + (int)(when * (SandLast - SandFirst) + 0.5f));
+        }
+
+        internal static float SandWhen(byte a)
+        {
+            return (a - SandFirst) / (float)(SandLast - SandFirst);
+        }
+
+        internal static byte RustByte(float t)
+        {
+            int value = (int)(t * RustLast + 0.5f);
+            return (byte)(value < 0 ? 0 : value > RustLast ? RustLast : value);
+        }
+
+        internal static float RustWhen(byte b)
+        {
+            return b <= RustLast ? b / (float)RustLast : 2f;
+        }
+
+        internal static byte SurfaceByte(float when)
+        {
+            if (when > 1f) return Neither;
+            if (when < 0f) when = 0f;
+            return (byte)(SurfaceFirst - (int)(when * (SurfaceFirst - SurfaceLast) + 0.5f));
+        }
+
+        internal static float SurfaceWhen(byte b)
+        {
+            return b >= SurfaceLast ? (SurfaceFirst - b) / (float)(SurfaceFirst - SurfaceLast) : 2f;
+        }
+
+        internal const float SurfaceSpread = 0.10f;
+
+        private static float[] Surfaces(MapImage source, int x0, int y0, int w, int h, bool[] outside, float[] depth, float ppc, int salt)
+        {
+            var when = new float[w * h];
+            var light = new float[w * h];
+            var mass = new float[w * h];
+            for (int y = 0; y < h; y++)
+            {
+                for (int x = 0; x < w; x++)
+                {
+                    int i = y * w + x;
+                    when[i] = 2f;
+                    if (outside[i]) continue;
+                    int o = source.Offset(x0 + x, y0 + y);
+                    light[i] = (0.299f * source.Rgba[o] + 0.587f * source.Rgba[o + 1] + 0.114f * source.Rgba[o + 2]) / 255f;
+                    mass[i] = 1f;
+                }
+            }
+            int radius = Math.Max(1, (int)(0.018f * ppc * 0.9f + 0.5f));
+            var spare = new float[w * h];
+            for (int pass = 0; pass < 3; pass++)
+            {
+                Box(light, spare, w, h, radius);
+                Box(mass, spare, w, h, radius);
+            }
+            for (int i = 0; i < light.Length; i++) light[i] = !outside[i] && mass[i] > 0.05f ? light[i] / mass[i] : 0f;
+
+            var counts = new int[256];
+            int counted = 0;
+            float skin = 0.012f * ppc;
+            for (int pass = 0; pass < 2 && counted < 16; pass++)
+            {
+                Array.Clear(counts, 0, counts.Length);
+                counted = 0;
+                for (int i = 0; i < light.Length; i++)
+                {
+                    if (outside[i] || (pass == 0 && depth[i] <= skin)) continue;
+                    counts[(int)(light[i] * 255f + 0.5f) & 255]++;
+                    counted++;
+                }
+            }
+            if (counted == 0) return when;
+            float low = Level(counts, counted, 0.15f), high = Level(counts, counted, 0.88f);
+            float spread = high - low;
+            float drift = 0.26f * ppc, grain = Math.Max(3f, 0.11f * ppc);
+
+            if (spread < SurfaceSpread)
+            {
+                for (int x = 0; x < w; x++)
+                {
+                    int y = h - 1;
+                    while (y >= 0)
+                    {
+                        if (outside[y * w + x])
+                        {
+                            y--;
+                            continue;
+                        }
+                        int top = y;
+                        while (y >= 0 && !outside[y * w + x]) y--;
+                        int run = top - y;
+                        float shelf = Math.Min(0.32f * ppc, 0.42f * run);
+                        for (int at = top; at > y && top - at < shelf; at--)
+                            when[at * w + x] = 0.30f + 0.42f * (top - at) / Math.Max(shelf, 1f) + 0.30f * (1f - Patch(x, at, drift, salt + 4));
+                    }
+                }
+                return when;
+            }
+
+            float middle = low + 0.55f * spread, half = 0.18f * Math.Max(spread, 0.05f);
+            int apart = Math.Max(2, (int)(0.028f * ppc + 0.5f)), reach = Math.Max(3, (int)(0.075f * ppc + 0.5f));
+            float scale = Math.Max(spread, 0.15f);
+            var foot = new float[w * h];
+            for (int x = 0; x < w; x++)
+            {
+                float carried = 0f;
+                for (int y = h - 1; y >= 0; y--)
+                {
+                    int i = y * w + x;
+                    float here = 0f;
+                    if (!outside[i] && y - apart >= 0 && y + apart < h && !outside[(y - apart) * w + x] && !outside[(y + apart) * w + x])
+                        here = Smooth(0.10f, 0.28f, (light[(y - apart) * w + x] - light[(y + apart) * w + x]) / scale);
+                    carried = Math.Max(here, carried - 1f / reach);
+                    foot[i] = carried;
+                }
+            }
+            for (int y = 0; y < h; y++)
+            {
+                for (int x = 0; x < w; x++)
+                {
+                    int i = y * w + x;
+                    if (outside[i]) continue;
+                    float faces = Smooth(middle - half, middle + half, light[i]);
+                    float drifts = 1f - Patch(x, y, drift, salt + 4);
+                    float moment = 2f;
+                    if (faces > 0.35f)
+                        moment = 0.40f + 0.34f * drifts + 0.10f * (Patch(x, y, grain, salt + 6) - 0.5f) + 0.55f * (1f - faces);
+                    float pocket = foot[i] * faces;
+                    if (pocket > 0.15f) moment = Math.Min(moment, 0.16f + 0.30f * (1f - pocket) + 0.10f * drifts);
+                    when[i] = moment < 0.02f ? 0.02f : moment;
+                }
+            }
+            return when;
+        }
+
+        private static void Box(float[] values, float[] spare, int w, int h, int radius)
+        {
+            float each = 1f / (2 * radius + 1);
+            for (int y = 0; y < h; y++)
+            {
+                float sum = 0f;
+                int row = y * w;
+                for (int x = 0; x <= radius && x < w; x++) sum += values[row + x];
+                for (int x = 0; x < w; x++)
+                {
+                    spare[row + x] = sum * each;
+                    if (x + radius + 1 < w) sum += values[row + x + radius + 1];
+                    if (x - radius >= 0) sum -= values[row + x - radius];
+                }
+            }
+            for (int x = 0; x < w; x++)
+            {
+                float sum = 0f;
+                for (int y = 0; y <= radius && y < h; y++) sum += spare[y * w + x];
+                for (int y = 0; y < h; y++)
+                {
+                    values[y * w + x] = sum * each;
+                    if (y + radius + 1 < h) sum += spare[(y + radius + 1) * w + x];
+                    if (y - radius >= 0) sum -= spare[(y - radius) * w + x];
+                }
+            }
+        }
+
+        private static float Level(int[] counts, int counted, float share)
+        {
+            int want = (int)(counted * share), seen = 0;
+            for (int v = 0; v < 256; v++)
+            {
+                seen += counts[v];
+                if (seen > want) return v / 255f;
+            }
+            return 1f;
+        }
+
+        private static float Smooth(float from, float to, float value)
+        {
+            float t = (value - from) / (to - from);
+            t = t < 0f ? 0f : t > 1f ? 1f : t;
+            return t * t * (3f - 2f * t);
         }
 
         private static float[] DepthFromBorderToo(bool[] outside, int w, int h, bool right)

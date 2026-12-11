@@ -16,13 +16,17 @@ namespace Weathering.Model
         internal static float? WarmthOverride;
         internal static float? DrynessOverride;
         internal static float? HeatOverride;
+        internal static bool? SandlessOverride;
         internal static bool? AirlessOverride;
         internal static bool? UndergroundOverride;
         internal static Aftermath? AftermathOverride;
 
         internal static Func<ThingDef, float> StuffRust = null;
         internal static Func<ThingDef, int> StuffKind = null;
+        internal static Func<ThingDef, float[]> StuffScale = null;
         internal static Func<ThingDef, bool> RustFromCost = null;
+
+        internal static Func<ThingDef, bool> LeftOut = null;
 
         internal static Func<Building, Amounts, Amounts> Adjust = null;
 
@@ -95,6 +99,9 @@ namespace Weathering.Model
                 warmth = WarmthOverride ?? facts.warmth,
                 dryness = DrynessOverride ?? facts.dryness,
                 heat = HeatOverride ?? facts.heat,
+                sandless = SandlessOverride ?? facts.sandless,
+                dryGround = WetnessOverride.HasValue ? 0f : facts.dryGround,
+                winter = WarmthOverride.HasValue ? 0f : facts.winter,
                 airless = AirlessOverride ?? facts.airless,
                 underground = UndergroundOverride ?? facts.underground,
                 material = true,
@@ -103,6 +110,60 @@ namespace Weathering.Model
                 dustFactor = made.dust,
                 seed = FloorRule.CellSeed(cell.x, cell.z),
             }, tuning);
+        }
+
+        internal static Amounts AmountsForLoose(ThingDef def, MaterialKind byRule, Map map, IntVec3 cell, Place place, MapFacts facts, int epochTick, int placed)
+        {
+            Tuning tuning = Tuning.Current;
+            if (!tuning.enabled) return default(Amounts);
+            Func<ThingDef, bool> leftOut = LeftOut;
+            if (leftOut != null && leftOut(def)) return default(Amounts);
+            Owner owner = Weatherable.OwnerOf(map);
+            MaterialFactors made = MaterialOfLoose(def, byRule);
+            Amounts? forced = Forced;
+            if (forced.HasValue)
+            {
+                Amounts amounts = forced.Value;
+                amounts.soot = 0;
+                if (!tuning.moss) amounts.moss = 0;
+                if (!tuning.grime) amounts.grime = 0;
+                if (!tuning.rust || !(made.rust > 0f)) amounts.rust = 0;
+                if (!tuning.dust) amounts.dust = 0;
+                return Allowed(place, owner, facts) ? amounts : default(Amounts);
+            }
+            bool withMap = placed < 0;
+            int from = withMap ? facts.generationTick : placed;
+            float age = Schedule.AgeDays(epochTick, from) + (from <= AgeOffsetSinceTick ? AgeOffsetTicks / (float)Schedule.TicksPerDay : 0f);
+            bool ancient = false;
+            if (withMap)
+            {
+                if (owner == Owner.Faction) age += facts.SettlementDays();
+                else if (owner == Owner.Ruin) ancient = true;
+            }
+            Amounts answer = AmountModel.Compute(new AmountInput
+            {
+                ageDays = age,
+                ancient = ancient,
+                owner = owner,
+                place = place,
+                wetness = WetnessOverride ?? facts.wetness,
+                warmth = WarmthOverride ?? facts.warmth,
+                dryness = DrynessOverride ?? facts.dryness,
+                heat = HeatOverride ?? facts.heat,
+                sandless = SandlessOverride ?? facts.sandless,
+                dryGround = WetnessOverride.HasValue ? 0f : facts.dryGround,
+                winter = WarmthOverride.HasValue ? 0f : facts.winter,
+                airless = AirlessOverride ?? facts.airless,
+                underground = UndergroundOverride ?? facts.underground,
+                rustFactor = made.rust,
+                material = true,
+                mossFactor = made.moss,
+                grimeFactor = made.grime,
+                dustFactor = made.dust,
+                seed = FloorRule.CellSeed(cell.x, cell.z),
+            }, tuning);
+            answer.soot = 0;
+            return answer;
         }
 
         internal static Aftermath WeatherOf(Map map)
@@ -142,7 +203,9 @@ namespace Weathering.Model
                 if (sources != null && sources.Count > 0)
                 {
                     int spawned = facts.SpawnTick(thing);
-                    SootFacts.At(sources, map, at, spawned, facts.PlacedWithMap(thing, spawned), epochTick,
+                    float began;
+                    bool aged = facts.Aged(thing, ref spawned, out began);
+                    SootFacts.At(sources, map, at, spawned, aged, epochTick,
                         thing.thingIDNumber <= AgeOffsetMaxId ? AgeOffsetTicks / (float)Schedule.TicksPerDay : 0f, AgeOffsetMaxId, out living, out fire);
                 }
                 if (living <= 0f && fire <= 0f && !burned) return 0;
@@ -180,6 +243,7 @@ namespace Weathering.Model
         private static readonly Dictionary<ThingDef, MaterialFactors> ofStuff = new Dictionary<ThingDef, MaterialFactors>();
         private static readonly Dictionary<ThingDef, MaterialFactors> ofDef = new Dictionary<ThingDef, MaterialFactors>();
         private static readonly Dictionary<TerrainDef, MaterialFactors> ofTerrain = new Dictionary<TerrainDef, MaterialFactors>();
+        private static readonly Dictionary<ThingDef, MaterialFactors> ofLoose = new Dictionary<ThingDef, MaterialFactors>();
         private static int materialsTuned = -1;
 
         internal static void ForgetCosts()
@@ -187,6 +251,7 @@ namespace Weathering.Model
             ofStuff.Clear();
             ofDef.Clear();
             ofTerrain.Clear();
+            ofLoose.Clear();
         }
 
         private static void MaterialsFresh()
@@ -202,6 +267,9 @@ namespace Weathering.Model
             if (ofStuff.TryGetValue(material, out factors)) return factors;
             float rustiness = RustOfMaterial(material);
             factors = MaterialRule.Of(KindOfMaterial(material, rustiness), rustiness, Tuning.Current);
+            Func<ThingDef, float[]> scale = StuffScale;
+            float[] said = scale != null ? scale(material) : null;
+            if (said != null && said.Length >= 3) factors = MaterialRule.Scaled(factors, said[0], said[1], said[2]);
             ofStuff[material] = factors;
             return factors;
         }
@@ -256,6 +324,22 @@ namespace Weathering.Model
             return OfMaterial(stuff);
         }
 
+        internal static MaterialFactors MaterialOfLoose(ThingDef def, MaterialKind byRule)
+        {
+            MaterialsFresh();
+            MaterialFactors factors;
+            if (ofLoose.TryGetValue(def, out factors)) return factors;
+            int said = SaidKind(def);
+            Func<ThingDef, float> stuffRust = StuffRust;
+            float rustiness = MaterialRule.Rustiness(stuffRust != null ? stuffRust(def) : -1f, said >= 0 ? said : (int)byRule, false);
+            factors = MaterialRule.Of(MaterialRule.Kind(said, byRule, rustiness), rustiness, Tuning.Current);
+            Func<ThingDef, float[]> scale = StuffScale;
+            float[] word = scale != null ? scale(def) : null;
+            if (word != null && word.Length >= 3) factors = MaterialRule.Scaled(factors, word[0], word[1], word[2]);
+            ofLoose[def] = factors;
+            return factors;
+        }
+
         internal static MaterialFactors MaterialOf(TerrainDef terrain)
         {
             MaterialsFresh();
@@ -266,13 +350,21 @@ namespace Weathering.Model
             return factors;
         }
 
+        internal static void ClimateOf(MapFacts facts, out float wetness, out float warmth, out float dryness)
+        {
+            wetness = WetnessOverride ?? (facts != null ? facts.wetness : 0.5f);
+            warmth = WarmthOverride ?? (facts != null ? facts.yearWarmth : 1f);
+            dryness = DrynessOverride ?? (facts != null ? facts.dryness : 0f);
+        }
+
         internal static AmountInput InputFor(Building building, Place place, MapFacts facts, int epochTick)
         {
             int spawned = facts.SpawnTick(building);
             Owner owner = Weatherable.OwnerOf(building);
+            float start;
+            bool ancient = facts.Aged(building, ref spawned, out start);
             float added = building.thingIDNumber <= AgeOffsetMaxId && spawned <= AgeOffsetSinceTick ? AgeOffsetTicks / (float)Schedule.TicksPerDay : 0f;
             float age = Schedule.AgeDays(epochTick, spawned) + added;
-            bool ancient = facts.PlacedWithMap(building, spawned);
             if (ancient && owner == Owner.Faction)
             {
                 ancient = false;
@@ -289,6 +381,7 @@ namespace Weathering.Model
             {
                 ageDays = age,
                 ancient = ancient,
+                start = start,
                 shipped = shipped,
                 landedDays = landedDays,
                 owner = owner,
@@ -297,6 +390,9 @@ namespace Weathering.Model
                 warmth = WarmthOverride ?? facts.warmth,
                 dryness = DrynessOverride ?? facts.dryness,
                 heat = HeatOverride ?? facts.heat,
+                sandless = SandlessOverride ?? facts.sandless,
+                dryGround = WetnessOverride.HasValue ? 0f : facts.dryGround,
+                winter = WarmthOverride.HasValue ? 0f : facts.winter,
                 burning = BuildingState.Burning(building),
                 airless = AirlessOverride ?? facts.airless,
                 underground = UndergroundOverride ?? facts.underground,

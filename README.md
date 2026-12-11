@@ -110,6 +110,27 @@ Buildings with custom rendering methods or additional graphic layers may receive
 
 Weathering provides a Def extension and a public API for customizing rendering, weathering rates, and exclusions.
 
+Using the public API and its example code in your own mod needs no permission.
+
+## License
+
+**All rights reserved** from version 1.0.3. See [LICENSE](LICENSE).
+
+The source in this repository is published for reference. It is not open source.
+
+| | |
+|---|---|
+| Downloading and playing for free | Allowed |
+| Using the public API | Allowed |
+| Using the API example code | Allowed |
+| Making standalone translation mods | Allowed |
+| Reusing the core code or assets | Prior permission required |
+| Redistributing modified versions | Prior permission required |
+| Porting the code into other projects | Prior permission required |
+| Versions up to 1.0.2 | Stay under the MIT License |
+
+To ask for permission, open a GitHub Issue or reach me on the [Discord server](https://discord.gg/QHaDKkksJ3).
+
 ## AI Assistance Disclosure
 
 The original concept, design, and architecture are my own. AI tools were used to assist with coding and implementation. Every release is personally reviewed, tested, and debugged by me before publication. (I've been using this mod in my own 15-year-old colony for about two weeks now.)

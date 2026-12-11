@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using RimWorld;
 using Verse;
 using Verse.AI;
+using Weathering.Core;
 
 namespace Weathering.Upkeep
 {
@@ -55,10 +56,20 @@ namespace Weathering.Upkeep
             MapComponent_WeatheringUpkeep record = MapComponent_WeatheringUpkeep.For(pawn.Map);
             if (record == null) yield break;
             AutoOrders orders = record.Auto;
+            int now = Find.TickManager.TicksGame;
+            if (orders.pausedUntil > now && orders.pausedUntil - now <= AutoRule.AfterFailureTicks) yield break;
+            Danger danger = MaxPathDanger(pawn);
             for (int i = 0; i < orders.Count; i++)
             {
                 Building building = orders.At(i);
-                if (building != null && building.Spawned) yield return building;
+                if (building == null || !building.Spawned) continue;
+                if (building.IsForbidden(pawn) || !pawn.CanReach(building, PathEndMode.Touch, danger))
+                {
+                    orders.Passed(building, now);
+                    continue;
+                }
+                orders.Takeable(building);
+                yield return building;
             }
         }
 
@@ -68,6 +79,7 @@ namespace Weathering.Upkeep
             if (def == null || t == null || !t.Spawned) return false;
             if (pawn.Map.designationManager.DesignationOn(t, def) == null && !MapComponent_WeatheringUpkeep.AutoWanted(t)) return false;
             if (t.IsForbidden(pawn)) return false;
+            if (!forced && MapComponent_WeatheringUpkeep.SetAside(t)) return false;
             return !JobDriver_RestoreAppearance.TakenByAnother(t, pawn);
         }
 

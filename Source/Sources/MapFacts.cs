@@ -14,8 +14,12 @@ namespace Weathering.Sources
         internal readonly Map map;
         internal readonly float wetness;
         internal readonly float warmth;
+        internal readonly float yearWarmth;
         internal readonly float dryness;
         internal readonly float heat;
+        internal readonly bool sandless;
+        internal readonly float dryGround;
+        internal readonly float winter;
         internal readonly bool airless;
         internal readonly bool underground;
         internal readonly int generationTick;
@@ -29,13 +33,19 @@ namespace Weathering.Sources
 
         private CreationIndex creation;
 
-        private MapFacts(Map map, float wetness, float warmth, float dryness, float heat, bool airless, bool underground)
+        private static readonly float[] months = new float[Climate.Months];
+
+        private MapFacts(Map map, float wetness, float warmth, float yearWarmth, float dryness, float heat, bool sandless, float dryGround, float winter, bool airless, bool underground)
         {
+            this.dryGround = dryGround;
+            this.winter = winter;
+            this.sandless = sandless;
             this.airless = airless;
             this.underground = underground;
             this.map = map;
             this.wetness = wetness;
             this.warmth = warmth;
+            this.yearWarmth = yearWarmth;
             this.dryness = dryness;
             this.heat = heat;
             generationTick = map.generationTick;
@@ -44,26 +54,65 @@ namespace Weathering.Sources
 
         internal static MapFacts Read(Map map)
         {
-            float wetness = 0.5f, warmth = 1f, dryness = 0f, heat = 0f;
-            bool airless = false, underground = false;
+            float wetness = 0.5f, warmth = 1f, yearWarmth = 1f, dryness = 0f, heat = 0f, dryGround = 0f, winter = 0f;
+            Tile tile = null;
+            bool airless = false, underground = false, sandless = false;
             try
             {
                 MapGeneratorDef made = map.generatorDef;
                 underground = made != null && made.isUnderground;
-                Tile tile = map.TileInfo;
+                tile = map.TileInfo;
                 if (tile != null)
                 {
                     BiomeDef biome = map.Biome;
                     airless = biome != null && biome.inVacuum;
-                    Climate.Read(tile.rainfall, tile.swampiness, tile.temperature, airless,
-                        out wetness, out warmth, out dryness, out heat);
+                    float[] year = airless ? null : Months(map, tile.temperature);
+                    Climate.Read(tile.rainfall, tile.swampiness, tile.temperature, year, airless, out wetness, out warmth, out dryness, out heat);
+                    winter = airless ? 0f : 1f - Climate.WinterShare(year);
+                    yearWarmth = airless ? 0f : Climate.Warmth(tile.temperature);
                 }
             }
             catch (Exception e)
             {
                 Log.ErrorOnce("[Weathering] Reading the climate of a map failed: " + e, 0x57580004);
             }
-            return new MapFacts(map, wetness, warmth, dryness, heat, airless, underground);
+            try
+            {
+                sandless = !BiomeFacts.SandAbout(map);
+                if (tile != null && !airless && !map.IsPocketMap && BiomeFacts.Sandy(map.Biome))
+                    dryGround = wetness - Climate.GroundWetness(tile.rainfall, tile.swampiness, true);
+            }
+            catch (Exception e)
+            {
+                Log.ErrorOnce("[Weathering] Reading whether there is sand about a map failed: " + e, 0x57580085);
+            }
+            var facts = new MapFacts(map, wetness, warmth, yearWarmth, dryness, heat, sandless, dryGround, winter, airless, underground);
+            try
+            {
+                Func<float> degree = StartDegree;
+                if (degree != null) facts.startDegree = degree();
+            }
+            catch (Exception e)
+            {
+                Log.ErrorOnce("[Weathering] Reading what the scenario says of the starting weathering failed: " + e, 0x57580088);
+            }
+            return facts;
+        }
+
+        private static float[] Months(Map map, float average)
+        {
+            try
+            {
+                PlanetTile at = map.Tile;
+                for (int i = 0; i < Climate.Months; i++)
+                    months[i] = average + GenTemperature.OffsetFromSeasonCycle((5 * i + 2) * Schedule.TicksPerDay, at);
+                return months;
+            }
+            catch (Exception e)
+            {
+                Log.ErrorOnce("[Weathering] Reading the months of a map's climate failed: " + e, 0x57580082);
+                return null;
+            }
         }
 
         internal static Func<Building, int> RestoredTick;
@@ -129,6 +178,37 @@ namespace Weathering.Sources
             Func<Building, int> restored = RestoredTick;
             if (restored != null) tick = CleanLedger.Later(tick, restored(building));
             return tick;
+        }
+
+        internal bool LooseWithMap(Thing thing, int tick)
+        {
+            if (generatedUpTo < 0)
+            {
+                Func<Map, int> noted = GeneratedUpTo;
+                if (noted != null) generatedUpTo = noted(map);
+            }
+            return AgeRule.LooseWithMap(tick, generationTick, thing.thingIDNumber, generatedUpTo);
+        }
+
+        internal static Func<float> StartDegree;
+        private float startDegree = -1f;
+
+        internal static Func<Building, int> OwnedAtStart;
+
+        internal bool Aged(Building building, ref int tick, out float start)
+        {
+            start = 0f;
+            if (!PlacedWithMap(building, tick)) return false;
+            float share = AgeRule.StartShare(Tuning.Current.freshStart, startDegree);
+            if (share >= 1f) return true;
+            Faction owner = building.Faction;
+            bool shipped = CameByShip(building);
+            Func<Building, int> noted = OwnedAtStart;
+            bool mine = AgeRule.OwnedAtStart(noted != null ? noted(building) : -1, owner != null && owner.IsPlayer);
+            if (!AgeRule.FreshStart(true, mine, true, shipped, generationTick, PlacedWithMapWindow)) return true;
+            tick = AgeRule.FreshTick(shipped, generationTick);
+            start = share;
+            return false;
         }
 
         internal bool PlacedWithMap(Building building, int spawnTick)

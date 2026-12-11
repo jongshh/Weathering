@@ -9,11 +9,12 @@ namespace Weathering.Host
     {
         private const float Widest = 820f, RowHeight = 30f, TitleHeight = 32f, Pad = 10f;
         private const float LabelWidth = 300f, ValueWidth = 170f;
-        private const int Groups = 9;
+        private const int Groups = 10;
 
         private static readonly string[] KindKeys = { null, "WX_KindWood", "WX_KindStone", "WX_KindRustingMetal", "WX_KindMetal", "WX_KindFabric", "WX_KindLeather" };
         private static readonly string[] PlaceKeys = { "WX_PlaceOutdoor", "WX_PlaceIndoor", "WX_PlaceSpace", "WX_PlaceUnderground", "WX_PlacePlayer" };
         private static readonly string[] AutoKeys = { "WX_AutoOff", "WX_AutoHome", "WX_AutoZone" };
+        private static readonly string[] DustStyleKeys = { "WX_DustStyleSoft", "WX_DustStyleGrainy" };
 
         private static Vector2 scroll;
         private static float viewHeight = 900f;
@@ -48,15 +49,18 @@ namespace Weathering.Host
             s.hideFarZoom = Slider(box, "WX_HideFar", s.hideFarZoom, WeatheringSettings.HideFarLeast, WeatheringSettings.HideFarNever, 3f,
                 s.hideFarZoom >= WeatheringSettings.HideFarNever ? "WX_HideFarNever".Translate() : "WX_HideFarFrom".Translate(s.hideFarZoom.ToString("0")));
             Places(box, s);
+            Check(box, "WX_FreshStart", ref s.freshStart);
             End(list, box, 0);
 
             box = Begin(list, 1, "WX_SectionMarks");
             float markCell = MarkHead(box);
             s.mossStrength = Mark(box, markCell, "WX_Moss", ref s.moss, s.mossStrength, s, 0);
+            s.ivyStrength = Mark(box, markCell, "WX_Ivy", ref s.ivy, s.ivyStrength, s, 5);
             s.stainStrength = Mark(box, markCell, "WX_Stain", ref s.stain, s.stainStrength, s, 1);
             s.rustStrength = Mark(box, markCell, "WX_Rust", ref s.rust, s.rustStrength, s, 2);
             s.sootStrength = Mark(box, markCell, "WX_Soot", ref s.soot, s.sootStrength, s, 3);
             s.dustStrength = Mark(box, markCell, "WX_Dust", ref s.dust, s.dustStrength, s, 4);
+            s.dustStyle = Choice(box, "WX_DustStyle", s.dustStyle, DustStyleKeys);
             End(list, box, 1);
 
             box = Begin(list, 2, "WX_SectionMaterials");
@@ -107,9 +111,16 @@ namespace Weathering.Host
                 Find.WindowStack.Add(new ExcludeWindow(s));
             }
             Text.Anchor = TextAnchor.MiddleLeft;
-            Widgets.Label(new Rect(open.x + 272f, open.y, open.width - 272f, open.height), "WX_ExcludeCount".Translate((s.excluded != null ? s.excluded.Count : 0).ToString()));
+            Widgets.Label(new Rect(open.x + 272f, open.y, open.width - 272f, open.height), "WX_ExcludeCount".Translate(((s.excluded != null ? s.excluded.Count : 0) + ApiBridge.LeftOutByDefaultCount).ToString()));
             Text.Anchor = TextAnchor.UpperLeft;
             End(list, box, 7);
+
+            box = Begin(list, 9, "WX_SectionExperimental");
+            box.Label("WX_ExperimentalNote".Translate(), -1f, (string)null);
+            box.Gap(4f);
+            Check(box, "WX_LooseChunks", ref s.looseChunks);
+            Check(box, "WX_LooseBones", ref s.looseBones);
+            End(list, box, 9);
 
             box = Begin(list, 8, "WX_SectionMods");
             Check(box, "WX_RimTalk", ref s.rimTalkContext);
@@ -217,7 +228,10 @@ namespace Weathering.Host
             {
                 var at = new Rect(row.x + LabelWidth + i * cell, row.y + (row.height - 24f) / 2f, cell - 14f, 24f);
                 TooltipHandler.TipRegion(at, (keys[i] + "Tip").Translate());
-                if (Widgets.RadioButtonLabeled(at, keys[i].Translate(), value == i, false)) value = i;
+                Text.Anchor = TextAnchor.MiddleRight;
+                Widgets.Label(new Rect(at.x, at.y, at.width - 24f - 6f, at.height), keys[i].Translate());
+                Text.Anchor = TextAnchor.UpperLeft;
+                if (Widgets.RadioButtonLabeled(at, "", value == i, false)) value = i;
             }
             return value;
         }

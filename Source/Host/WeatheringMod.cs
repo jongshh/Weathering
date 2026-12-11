@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -41,12 +42,18 @@ namespace Weathering.Host
             if (settings == null) settings = new WeatheringSettings();
             Tuning.Set(settings.ToTuning());
             ApiBridge.Bind();
-            ApiBridge.LeaveOut(settings.excluded, false);
+            ApiBridge.LeaveOut(settings.excluded, settings.included, false);
+            ApiBridge.KeepToOutline(settings.outlineOnly, false);
             MapFacts.RestoredTick = MapComponent_WeatheringUpkeep.RestoredTick;
             MapFacts.ShipOrigin = MapComponent_WeatheringUpkeep.ShipOrigin;
             MapFacts.ShipLanded = MapComponent_WeatheringUpkeep.ShipLanded;
             MapFacts.BridgeLaidTick = MapComponent_WeatheringUpkeep.BridgeLaidTick;
+            MapFacts.OwnedAtStart = GameComponent_WeatheringUpkeep.OwnedAtStart;
+            MapFacts.StartDegree = ScenPart_StartWeathering.OfGame;
             MapFacts.GeneratedUpTo = MapComponent_WeatheringUpkeep.GeneratedUpTo;
+            LooseFacts.PlacedTick = MapComponent_WeatheringUpkeep.ChunkPlaced;
+            LooseFacts.StrippedTick = MapComponent_WeatheringUpkeep.StrippedTick;
+            LooseFacts.NoteStripped = MapComponent_WeatheringUpkeep.NoteStripped;
             Push();
             EffectTuning.bench = settings.effectBench;
             EffectTuning.door = settings.effectDoor;
@@ -77,6 +84,7 @@ namespace Weathering.Host
                 for (int i = 0; i < defs.Count; i++)
                 {
                     ThingDef def = defs[i];
+                    if (def.category == ThingCategory.Item) LooseFacts.ChunkOf(def);
                     if (def.category != ThingCategory.Building) continue;
                     Weatherable.KindOf(def);
                     SootFacts.HearthHeat(def);
@@ -94,6 +102,7 @@ namespace Weathering.Host
             try
             {
                 const BindingFlags all = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+                var collections = new HashSet<Type>();
                 foreach (Type type in typeof(WeatheringMod).Assembly.GetTypes())
                 {
                     if (type.IsInterface || type.ContainsGenericParameters) continue;
@@ -120,6 +129,7 @@ namespace Weathering.Host
                         {
                         }
                     }
+                    foreach (FieldInfo field in type.GetFields(all)) WarmCollection(field.FieldType, typeof(WeatheringMod).Assembly, collections);
                 }
             }
             catch (Exception e)
@@ -127,6 +137,76 @@ namespace Weathering.Host
                 Log.Warning("[Weathering] Compiling the mod's methods ahead of time failed. They are compiled on first use: " + e);
             }
             WarmMs = Meter.Ms(Meter.Now() - began);
+        }
+
+        internal static int WarmCollections;
+
+        private static void WarmCollection(Type made, Assembly mine, HashSet<Type> seen)
+        {
+            if (made.IsArray || made.IsByRef || made.IsPointer)
+            {
+                Type inner = made.GetElementType();
+                if (inner != null) WarmCollection(inner, mine, seen);
+                return;
+            }
+            if (!made.IsConstructedGenericType || made.ContainsGenericParameters) return;
+            Type[] arguments = made.GetGenericArguments();
+            for (int i = 0; i < arguments.Length; i++) WarmCollection(arguments[i], mine, seen);
+            if (made.Assembly == mine || !HoldsOwnValue(made, mine) || !seen.Add(made)) return;
+            var handles = new RuntimeTypeHandle[arguments.Length];
+            for (int i = 0; i < arguments.Length; i++) handles[i] = arguments[i].TypeHandle;
+            WarmCollections++;
+            WarmMembers(made, handles);
+            WarmInner(made.GetGenericTypeDefinition(), arguments, handles);
+        }
+
+        private static void WarmInner(Type definition, Type[] arguments, RuntimeTypeHandle[] handles)
+        {
+            foreach (Type inner in definition.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic))
+            {
+                if (inner.GetGenericArguments().Length != arguments.Length) continue;
+                try
+                {
+                    WarmMembers(inner.MakeGenericType(arguments), handles);
+                    WarmInner(inner, arguments, handles);
+                }
+                catch (Exception)
+                {
+                }
+            }
+        }
+
+        private static void WarmMembers(Type made, RuntimeTypeHandle[] handles)
+        {
+            const BindingFlags all = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+            foreach (ConstructorInfo method in made.GetConstructors(all)) WarmOne(method, handles);
+            foreach (MethodInfo method in made.GetMethods(all)) WarmOne(method, handles);
+        }
+
+        private static void WarmOne(MethodBase method, RuntimeTypeHandle[] handles)
+        {
+            if (method.IsAbstract || method.IsGenericMethodDefinition) return;
+            try
+            {
+                RuntimeHelpers.PrepareMethod(method.MethodHandle, handles);
+                WarmMethods++;
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        private static bool HoldsOwnValue(Type made, Assembly mine)
+        {
+            Type[] arguments = made.GetGenericArguments();
+            for (int i = 0; i < arguments.Length; i++)
+            {
+                Type argument = arguments[i];
+                if (!argument.IsValueType) continue;
+                if (argument.Assembly == mine) return true;
+                if (argument.IsConstructedGenericType && HoldsOwnValue(argument, mine)) return true;
+            }
+            return false;
         }
 
         public override string SettingsCategory()

@@ -193,9 +193,9 @@ namespace Weathering.Sources
             if (drawnAsWall.TryGetValue(def, out answer)) return answer;
             bool solid = (graphic.linkFlags & LinkFlags.Wall) != 0 && def.Fillage == FillCategory.Full && def.passability == Traversability.Impassable;
             bool face = def.coversFloor && def.building.isEdifice && def.altitudeLayer == AltitudeLayer.Building;
-            answer = (solid || face) && def.category == ThingCategory.Building && def.size.x == 1 && def.size.z == 1 && def.useHitPoints
+            answer = (solid || face) && def.category == ThingCategory.Building && def.size.x == 1 && def.size.z == 1
                 && !def.building.isNaturalRock && !def.IsSmoothed && !(def.thingClass != null && typeof(Mineable).IsAssignableFrom(def.thingClass))
-                && !(def.thingClass != null && typeof(Building_Door).IsAssignableFrom(def.thingClass)) && !IsFleshmass(def);
+                && !(def.thingClass != null && typeof(Building_Door).IsAssignableFrom(def.thingClass));
             drawnAsWall[def] = answer;
             return answer;
         }
@@ -218,7 +218,6 @@ namespace Weathering.Sources
             if (def == null || def.category != ThingCategory.Building || def.building == null) { why = "notBuilding"; return Kind.None; }
             if (def.IsFrame || def.IsBlueprint) { why = "frame"; return Kind.None; }
             if (def.building.isNaturalRock) { why = "naturalRock"; return Kind.None; }
-            if (IsFleshmass(def)) { why = "fleshmass"; return Kind.None; }
             if (def.drawerType == DrawerType.None) { why = "notDrawn"; return Kind.None; }
             bool realtime = def.drawerType == DrawerType.RealtimeOnly;
             if (WallDef(def))
@@ -252,15 +251,6 @@ namespace Weathering.Sources
         private static bool BuiltFromMaterials(ThingDef def)
         {
             return def.MadeFromStuff || (def.costList != null && def.costList.Count > 0);
-        }
-
-        private static bool IsFleshmass(ThingDef def)
-        {
-            List<CompProperties> comps = def.comps;
-            if (comps == null) return false;
-            for (int i = 0; i < comps.Count; i++)
-                if (comps[i] is CompProperties_Fleshmass || comps[i] is CompProperties_FleshmassBase) return true;
-            return false;
         }
 
         internal static bool IsObject(Building building)

@@ -39,6 +39,8 @@ namespace Weathering.Host
             WeatheringModel.Adjust = Adjust;
             WeatheringModel.StuffRust = RustOfStuff;
             WeatheringModel.StuffKind = KindOfStuff;
+            WeatheringModel.StuffScale = ScaleOfStuff;
+            WeatheringModel.LeftOut = LooseLeftOut;
             WeatheringModel.RustFromCost = def => WordOf(def).rustFromCost;
             Described.PictureOf = def => WordOf(def).picture;
             Described.OpenShift = Shift;
@@ -65,7 +67,7 @@ namespace Weathering.Host
                 var building = things[i] as Building;
                 if (building == null || !building.Spawned || Weatherable.KindOf(building.def) == Weatherable.Kind.None) continue;
                 Amounts amounts = AmountTable.For(building);
-                m += amounts.moss;
+                m += amounts.moss > amounts.ivy ? amounts.moss : amounts.ivy;
                 g += amounts.grime;
                 r += amounts.rust;
                 d += amounts.dust;
@@ -273,6 +275,13 @@ namespace Weathering.Host
 
         internal static int LeftOutCount { get { return leftNames.Length; } }
 
+        private static string[] backNames = new string[0];
+        private static readonly HashSet<ThingDef> putBack = new HashSet<ThingDef>();
+        private static bool backKnown = true;
+        private static int presetOut = -1;
+
+        internal static int PutBackCount { get { return backNames.Length; } }
+
         internal static void LeaveOut(ICollection<string> names, bool weighAgain)
         {
             var next = new string[names != null ? names.Count : 0];
@@ -281,6 +290,89 @@ namespace Weathering.Host
             leftOut.Clear();
             leftKnown = next.Length == 0;
             if (weighAgain) Tuning.Set(Tuning.Current);
+        }
+
+        internal static void LeaveOut(ICollection<string> names, ICollection<string> back, bool weighAgain)
+        {
+            var next = new string[back != null ? back.Count : 0];
+            if (back != null) back.CopyTo(next, 0);
+            backNames = next;
+            putBack.Clear();
+            backKnown = next.Length == 0;
+            presetOut = -1;
+            LeaveOut(names, weighAgain);
+        }
+
+        internal static bool LeftOutByDefault(ThingDef def)
+        {
+            WeatheringExtension extension = def != null ? def.GetModExtension<WeatheringExtension>() : null;
+            return extension != null && extension.excludeByDefault;
+        }
+
+        private static bool PutBack(ThingDef def)
+        {
+            if (backNames.Length == 0) return false;
+            if (!backKnown)
+            {
+                backKnown = true;
+                putBack.Clear();
+                for (int i = 0; i < backNames.Length; i++)
+                {
+                    ThingDef named = string.IsNullOrEmpty(backNames[i]) ? null : DefDatabase<ThingDef>.GetNamedSilentFail(backNames[i]);
+                    if (named != null) putBack.Add(named);
+                }
+            }
+            return putBack.Contains(def);
+        }
+
+        internal static int LeftOutByDefaultCount
+        {
+            get
+            {
+                if (presetOut >= 0) return presetOut;
+                int count = 0;
+                List<ThingDef> defs = DefDatabase<ThingDef>.AllDefsListForReading;
+                for (int i = 0; i < defs.Count; i++)
+                {
+                    ThingDef def = defs[i];
+                    if (def == null || def.category != ThingCategory.Building || !LeftOutByDefault(def) || PutBack(def)) continue;
+                    if (Weatherable.KindOf(def) != Weatherable.Kind.None) count++;
+                }
+                presetOut = count;
+                return count;
+            }
+        }
+
+        private static string[] rimNames = new string[0];
+        private static readonly HashSet<ThingDef> rimDefs = new HashSet<ThingDef>();
+        private static bool rimKnown = true;
+
+        internal static int OutlineOnlyCount { get { return rimNames.Length; } }
+
+        internal static void KeepToOutline(ICollection<string> names, bool weighAgain)
+        {
+            var next = new string[names != null ? names.Count : 0];
+            if (names != null) names.CopyTo(next, 0);
+            rimNames = next;
+            rimDefs.Clear();
+            rimKnown = next.Length == 0;
+            OverlayMaterials.RimOnly = next.Length == 0 ? (Func<ThingDef, bool>)null : KeptToOutline;
+            if (weighAgain) Tuning.Set(Tuning.Current);
+        }
+
+        private static bool KeptToOutline(ThingDef def)
+        {
+            if (!rimKnown)
+            {
+                rimKnown = true;
+                rimDefs.Clear();
+                for (int i = 0; i < rimNames.Length; i++)
+                {
+                    ThingDef named = string.IsNullOrEmpty(rimNames[i]) ? null : DefDatabase<ThingDef>.GetNamedSilentFail(rimNames[i]);
+                    if (named != null) rimDefs.Add(named);
+                }
+            }
+            return rimDefs.Contains(def);
         }
 
         private static bool LeftOut(ThingDef def)
@@ -298,6 +390,13 @@ namespace Weathering.Host
             return leftOut.Contains(def);
         }
 
+        private static bool LooseLeftOut(ThingDef def)
+        {
+            if (leftNames.Length != 0 && LeftOut(def)) return true;
+            WeatheringExtension extension = def.GetModExtension<WeatheringExtension>();
+            return extension != null && (extension.exclude || (extension.excludeByDefault && !PutBack(def)));
+        }
+
         private static Amounts Adjust(Building building, Amounts amounts)
         {
             if (leftNames.Length != 0 && LeftOut(building.def)) return default(Amounts);
@@ -305,11 +404,13 @@ namespace Weathering.Host
             if (extension != null)
             {
                 if (extension.exclude) return default(Amounts);
+                if (extension.excludeByDefault && !PutBack(building.def)) return default(Amounts);
                 amounts.moss = Scale(amounts.moss, extension.mossFactor);
                 amounts.grime = Scale(amounts.grime, extension.grimeFactor);
                 amounts.soot = Scale(amounts.soot, extension.sootFactor);
                 amounts.rust = Scale(amounts.rust, extension.rustFactor);
                 amounts.dust = Scale(amounts.dust, extension.dustFactor);
+                amounts.ivy = Scale(amounts.ivy, extension.mossFactor);
             }
             List<WeatheringApi.FactorEntry> factors = WeatheringApi.Factors;
             if (factors.Count == 0) return amounts;
@@ -346,6 +447,13 @@ namespace Weathering.Host
                 case WeatheringMaterial.Leather: return (int)MaterialKind.Leather;
                 default: return -1;
             }
+        }
+
+        private static float[] ScaleOfStuff(ThingDef stuff)
+        {
+            WeatheringExtension extension = stuff.GetModExtension<WeatheringExtension>();
+            if (extension == null || (extension.stuffMossFactor == 1f && extension.stuffGrimeFactor == 1f && extension.stuffDustFactor == 1f)) return null;
+            return new[] { extension.stuffMossFactor, extension.stuffGrimeFactor, extension.stuffDustFactor };
         }
 
         private static float RustOfStuff(ThingDef stuff)

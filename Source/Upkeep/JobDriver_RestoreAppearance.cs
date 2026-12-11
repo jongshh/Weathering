@@ -12,9 +12,31 @@ namespace Weathering.Upkeep
         private float workLeft;
         private float totalWork;
 
-        private static readonly Dictionary<int, int> working = new Dictionary<int, int>();
+        private static readonly Dictionary<int, Pawn> working = new Dictionary<int, Pawn>();
 
-        private static readonly Dictionary<long, int> workingCells = new Dictionary<long, int>();
+        private static readonly Dictionary<long, Pawn> workingCells = new Dictionary<long, Pawn>();
+
+        internal static System.Action<Pawn, LocalTargetInfo, JobCondition, int> Ended;
+
+        internal static void Forget()
+        {
+            working.Clear();
+            workingCells.Clear();
+        }
+
+        private static bool AtIt(Pawn who, Thing thing)
+        {
+            if (who == null || !who.Spawned || who.Dead) return false;
+            Job job = who.CurJob;
+            return job != null && job.def == UpkeepDefs.Job && job.targetA.HasThing && job.targetA.Thing == thing;
+        }
+
+        private static bool AtIt(Pawn who, Map map, IntVec3 cell)
+        {
+            if (who == null || !who.Spawned || who.Dead || who.Map != map) return false;
+            Job job = who.CurJob;
+            return job != null && job.def == UpkeepDefs.Job && !job.targetA.HasThing && job.targetA.Cell == cell;
+        }
 
         private static long CellKey(Map map, IntVec3 cell)
         {
@@ -23,14 +45,22 @@ namespace Weathering.Upkeep
 
         internal static bool TakenByAnother(Map map, IntVec3 cell, Pawn asking)
         {
-            int who;
-            return map != null && workingCells.TryGetValue(CellKey(map, cell), out who) && who != asking.thingIDNumber;
+            if (map == null) return false;
+            long key = CellKey(map, cell);
+            Pawn who;
+            if (!workingCells.TryGetValue(key, out who) || who == asking) return false;
+            if (AtIt(who, map, cell)) return true;
+            workingCells.Remove(key);
+            return false;
         }
 
         internal static bool TakenByAnother(Thing thing, Pawn asking)
         {
-            int who;
-            return thing != null && working.TryGetValue(thing.thingIDNumber, out who) && who != asking.thingIDNumber;
+            Pawn who;
+            if (thing == null || !working.TryGetValue(thing.thingIDNumber, out who) || who == asking) return false;
+            if (AtIt(who, thing)) return true;
+            working.Remove(thing.thingIDNumber);
+            return false;
         }
 
         public override bool TryMakePreToilReservations(bool errorOnFailed)
@@ -46,13 +76,17 @@ namespace Weathering.Upkeep
             Map here = pawn.Map;
             IntVec3 cell = job.targetA.Cell;
             long claimedCell = onCell && here != null ? CellKey(here, cell) : -1L;
-            if (claimed != null) working[claimed.thingIDNumber] = pawn.thingIDNumber;
-            else if (claimedCell >= 0L) workingCells[claimedCell] = pawn.thingIDNumber;
+            if (claimed != null) working[claimed.thingIDNumber] = pawn;
+            else if (claimedCell >= 0L) workingCells[claimedCell] = pawn;
+            int began = Find.TickManager.TicksGame;
             AddFinishAction(delegate(JobCondition condition)
             {
-                int who;
-                if (claimed != null && working.TryGetValue(claimed.thingIDNumber, out who) && who == pawn.thingIDNumber) working.Remove(claimed.thingIDNumber);
-                if (claimedCell >= 0L && workingCells.TryGetValue(claimedCell, out who) && who == pawn.thingIDNumber) workingCells.Remove(claimedCell);
+                System.Action<Pawn, LocalTargetInfo, JobCondition, int> ended = Ended;
+                if (ended != null) ended(pawn, job.targetA, condition, Find.TickManager.TicksGame - began);
+                if (claimed != null) MapComponent_WeatheringUpkeep.JobEnded(claimed, here, condition, job.playerForced);
+                Pawn who;
+                if (claimed != null && working.TryGetValue(claimed.thingIDNumber, out who) && who == pawn) working.Remove(claimed.thingIDNumber);
+                if (claimedCell >= 0L && workingCells.TryGetValue(claimedCell, out who) && who == pawn) workingCells.Remove(claimedCell);
             });
             if (onCell)
             {

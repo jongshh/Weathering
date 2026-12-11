@@ -29,6 +29,7 @@ namespace Weathering.Render
             public bool packed;
             public bool onPage;
             public float uMin, vMin, uSize = 1f, vSize = 1f;
+            public byte[] foot;
         }
 
         private struct Staged
@@ -41,6 +42,16 @@ namespace Weathering.Render
         }
 
         private static readonly Queue<Staged> staged = new Queue<Staged>();
+
+        private struct Fresh
+        {
+            public Entry entry;
+            public Texture2D map;
+            public int width, height, innerWidth, innerHeight;
+            public bool fromDisk;
+        }
+
+        private static readonly Queue<Fresh> fresh = new Queue<Fresh>();
         private const int MostWaited = 240;
         internal static int NotYetOnGpu;
 
@@ -59,14 +70,16 @@ namespace Weathering.Render
             public int innerWidth;
             public int innerHeight;
             public bool fromDisk;
+            public byte[] foot;
             public Exception error;
             public Exception cacheError;
         }
 
         private const int MaxWorking = 2;
         private const int RetireFrames = 4;
-        private const double BusyFrameMs = 0.6;
-        private const int MaxSkipped = 8;
+        private const double BusyFrameMs = 0.3;
+        private const int MaxSkipped = 3;
+        private const int FramePixels = 48 * 1024;
         private static int skipped;
         private const int TrimEveryWrites = 32;
 
@@ -140,6 +153,7 @@ namespace Weathering.Render
         internal static void Pump()
         {
             int frame = Time.frameCount;
+            long lap = Meter.LapStart();
             for (int i = retired.Count - 1; i >= 0; i--)
             {
                 if (frame - retired[i].Key < RetireFrames) continue;
@@ -148,32 +162,83 @@ namespace Weathering.Render
             }
 
             if (!pagesLost && LostAPage()) GiveUpPages();
+            lap = Meter.Lap(Meter.PartRetire, lap);
 
-            if (Meter.FrameMs >= BusyFrameMs && skipped < MaxSkipped)
+            Meter.TakeReservation(Meter.ForCache);
+            if ((Meter.FrameMs >= BusyFrameMs || Meter.ReservedFor(Meter.ForStill)) && skipped < MaxSkipped + 2)
             {
-                skipped++;
+                if (HasWork() && ++skipped >= MaxSkipped) Meter.Reserve(Meter.ForCache);
                 return;
             }
             skipped = 0;
 
-            if (SparePage()) return;
-            if (staged.Count > 0 && Settle(staged.Dequeue())) return;
-
-            for (int i = 0; i < working.Count; i++)
+            if (SparePage())
             {
-                Entry entry = working[i];
-                if (!entry.job.IsCompleted) continue;
-                working.RemoveAt(i);
-                Finish(entry);
-                break;
+                Meter.Lap(Meter.PartPage, lap);
+                return;
             }
-
+            if (staged.Count > 0)
+            {
+                bool settled = Settle(staged.Dequeue());
+                lap = Meter.Lap(Meter.PartSettle, lap);
+                if (settled) return;
+            }
             if (LinkTiles.ReadOne())
             {
                 if (!LinkTiles.Pending) ReadyVersion++;
+                Meter.Lap(Meter.PartRead, lap);
                 return;
             }
-            if (working.Count < MaxWorking && queued.Count > 0) Start(queued.Dequeue());
+
+            int load = 0;
+            while (fresh.Count > 0)
+            {
+                Fresh piece = fresh.Peek();
+                int weight = piece.width * piece.height / 2;
+                if (load > 0 && load + weight > FramePixels) break;
+                fresh.Dequeue();
+                Upload(piece);
+                load += weight;
+            }
+            lap = Meter.Lap(Meter.PartApply, lap);
+            for (int i = 0; i < working.Count;)
+            {
+                Entry entry = working[i];
+                if (!entry.job.IsCompleted)
+                {
+                    i++;
+                    continue;
+                }
+                int weight = Pixels(entry) / 2;
+                if (load > 0 && load + weight > FramePixels) break;
+                working.RemoveAt(i);
+                Finish(entry);
+                load += weight;
+            }
+            lap = Meter.Lap(Meter.PartUpload, lap);
+            while (working.Count < MaxWorking && queued.Count > 0)
+            {
+                int weight = Pixels(queued.Peek());
+                if (load > 0 && load + weight > FramePixels) break;
+                Start(queued.Dequeue());
+                load += weight;
+            }
+            Meter.Lap(Meter.PartRead, lap);
+        }
+
+        private static int Pixels(Entry entry)
+        {
+            Texture2D source = entry.source;
+            return source != null ? source.width * source.height : 0;
+        }
+
+        private static bool HasWork()
+        {
+            if (staged.Count > 0 || fresh.Count > 0 || LinkTiles.Pending) return true;
+            if (queued.Count > 0 && working.Count < MaxWorking) return true;
+            for (int i = 0; i < working.Count; i++)
+                if (working[i].job.IsCompleted) return true;
+            return false;
         }
 
         private static void Start(Entry entry)
@@ -231,6 +296,8 @@ namespace Weathering.Render
                     }
                 }
 
+                if (!layout.IsAtlas && !mirrored) result.foot = FootProfile.Of(map);
+
                 byte[] rgba = map.Rgba;
                 int wide = map.Width, high = map.Height;
                 if (border)
@@ -276,17 +343,30 @@ namespace Weathering.Render
                 return;
             }
 
+            entry.foot = result.foot;
             var map = new Texture2D(result.width, result.height, TextureFormat.RGBA32, true, true);
             map.name = "WeatheringMap_" + entry.source.name;
             map.SetPixels32(result.pixels);
-            map.Apply(true, false);
-            if (entry.packed)
+            fresh.Enqueue(new Fresh { entry = entry, map = map, width = result.width, height = result.height,
+                innerWidth = result.innerWidth, innerHeight = result.innerHeight, fromDisk = result.fromDisk });
+        }
+
+        private static void Upload(Fresh piece)
+        {
+            Entry entry = piece.entry;
+            if (entry.source == null)
             {
-                staged.Enqueue(new Staged { entry = entry, map = map, width = result.width, height = result.height,
-                    innerWidth = result.innerWidth, innerHeight = result.innerHeight, fromDisk = result.fromDisk });
+                Retire(piece.map);
                 return;
             }
-            Own(entry, map, result.fromDisk);
+            piece.map.Apply(true, false);
+            if (entry.packed)
+            {
+                staged.Enqueue(new Staged { entry = entry, map = piece.map, width = piece.width, height = piece.height,
+                    innerWidth = piece.innerWidth, innerHeight = piece.innerHeight, fromDisk = piece.fromDisk });
+                return;
+            }
+            Own(entry, piece.map, piece.fromDisk);
         }
 
         private static void Own(Entry entry, Texture2D map, bool fromDisk)
@@ -474,6 +554,7 @@ namespace Weathering.Render
             Drop(pairs);
             Drop(packedMaps);
             while (staged.Count > 0) Retire(staged.Dequeue().map);
+            while (fresh.Count > 0) Retire(fresh.Dequeue().map);
             packer = new PagePacker();
             pagesRefused = false;
             OnPages = 0;

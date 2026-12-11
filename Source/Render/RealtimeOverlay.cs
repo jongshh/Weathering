@@ -78,10 +78,10 @@ namespace Weathering.Render
             modeChangedBefore = survey.ModeChanged;
             bool atOnce = survey.Transitions > 0 || modeWas;
             bool due = still.Changed(shows, frame, survey.Waiting > 0 && !atOnce);
-            bool keptFree = Meter.TakeReservation();
+            bool keptFree = Meter.TakeReservation(Meter.ForStill);
             if (due && !atOnce && !keptFree && still.Built && MapDrawLayer_WeatheringDriver.Budgeted && Meter.FrameMs >= BusyFrameMs)
             {
-                Meter.Reserve();
+                Meter.Reserve(Meter.ForStill);
                 due = false;
             }
             if (due)

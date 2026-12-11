@@ -19,12 +19,17 @@ namespace Weathering.Upkeep
         private RestoreZone zone;
         private int autoCursor;
         private readonly AutoOrders autoOrders = new AutoOrders();
-        private Dictionary<int, int> saved, savedOrigins, savedLandings, savedBridges;
+        private Dictionary<int, int> saved, savedOrigins, savedLandings, savedBridges, savedChunks, savedStripped;
+        private readonly CleanLedger chunkCells = new CleanLedger();
+        private readonly Dictionary<int, long> chunkKnown = new Dictionary<int, long>();
+        private bool chunksBound, generatedHere;
+        private readonly CleanLedger stripped = new CleanLedger();
         private bool listening;
 
         private static object flight;
 
         internal static int LastNoted = -1, LastNotedTick = -1, LastTaken, LastTakenTick = -1, Despawns, Spawns;
+        internal static int LastZoneNoted = -1, LastZonePlaced = -1;
         internal static string LastFailure = "none";
 
         internal bool Listening
@@ -68,6 +73,90 @@ namespace Weathering.Upkeep
             if (thing == null || !thing.Spawned) return false;
             MapComponent_WeatheringUpkeep component = For(thing.Map);
             return component != null && AutoRestore.Wanted(component.map, component.zone, component.autoOrders, thing);
+        }
+
+        internal static void JobEnded(Thing thing, Map map, JobCondition condition, bool byHand)
+        {
+            MapComponent_WeatheringUpkeep component = For(map);
+            if (component == null) return;
+            AutoOrders orders = component.autoOrders;
+            if (condition == JobCondition.Succeeded)
+            {
+                orders.failsInRow = 0;
+                return;
+            }
+            if (condition != JobCondition.Incompletable && condition != JobCondition.Errored && condition != JobCondition.ErroredPather) return;
+            if (byHand || thing == null || !thing.Spawned || thing.Map != map) return;
+            DesignationDef def = UpkeepDefs.Designation;
+            bool ordered = orders.Has(thing);
+            if (!ordered && (def == null || map.designationManager.DesignationOn(thing, def) == null)) return;
+            int now = Find.TickManager.TicksGame;
+            if (ordered) orders.Remove(thing);
+            orders.SetAside(thing, now, AutoRule.AfterFailureTicks);
+            if (++orders.failsInRow < AutoRule.MostFailures) return;
+            orders.failsInRow = 0;
+            orders.pausedUntil = now + AutoRule.AfterFailureTicks;
+            Log.ErrorOnce("[Weathering] Restore jobs keep ending undone, one after another (the last: " + condition + " on " + thing.def.defName
+                + "). Another mod may be ending or redirecting the job. The mod's own restore orders now wait an hour of game time whenever this happens.", 0x57580904);
+        }
+
+        internal static bool SetAside(Thing thing)
+        {
+            MapComponent_WeatheringUpkeep component = For(thing.Map);
+            return component != null && component.autoOrders.IsSetAside(thing, Find.TickManager.TicksGame);
+        }
+
+        internal static int ChunkPlaced(Thing chunk)
+        {
+            MapComponent_WeatheringUpkeep component = For(chunk.Map);
+            if (component == null) return chunk.spawnedTick;
+            if (!component.generatedHere && !component.chunksBound) component.BindChunks();
+            long known;
+            if (component.chunkKnown.TryGetValue(chunk.thingIDNumber, out known))
+            {
+                if ((int)(known >> 32) == chunk.spawnedTick) return (int)(known & 0xFFFFFFFFL);
+                component.chunkKnown.Remove(chunk.thingIDNumber);
+            }
+            return chunk.spawnedTick;
+        }
+
+        private void BindChunks()
+        {
+            chunksBound = true;
+            List<Thing> chunks = map.listerThings.ThingsInGroup(ThingRequestGroup.Chunk);
+            for (int i = 0; i < chunks.Count; i++)
+            {
+                Thing chunk = chunks[i];
+                if (chunk == null || !chunk.Spawned) continue;
+                int tick = chunkCells.TickOf(map.cellIndices.CellToIndex(chunk.Position));
+                chunkKnown[chunk.thingIDNumber] = ((long)chunk.spawnedTick << 32) | (uint)tick;
+            }
+            chunkCells.Replace(null);
+        }
+
+        internal int ChunkNotes { get { return chunkKnown.Count; } }
+        internal int ChunkTicks
+        {
+            get
+            {
+                int count = 0;
+                foreach (KeyValuePair<int, long> pair in chunkKnown)
+                    if ((int)(pair.Value & 0xFFFFFFFFL) >= 0) count++;
+                return count;
+            }
+        }
+        internal int StrippedNotes { get { return stripped.Count; } }
+
+        internal static int StrippedTick(Thing corpse)
+        {
+            MapComponent_WeatheringUpkeep component = For(corpse.Map);
+            return component != null ? component.stripped.TickOf(corpse.thingIDNumber) : -1;
+        }
+
+        internal static void NoteStripped(Thing corpse)
+        {
+            MapComponent_WeatheringUpkeep component = For(corpse.Map);
+            if (component != null) component.stripped.Set(corpse.thingIDNumber, Find.TickManager.TicksGame);
         }
 
         internal static int BridgeLaidTick(Map map, IntVec3 cell)
@@ -125,6 +214,7 @@ namespace Weathering.Upkeep
 
         public override void MapGenerated()
         {
+            generatedHere = true;
             try
             {
                 int highest = 0;
@@ -160,6 +250,7 @@ namespace Weathering.Upkeep
                 Dictionary<int, int> inFlight = InFlight();
                 if (taking == null || inFlight == null || ReferenceEquals(flight, taking)) return;
                 flight = taking;
+                NoteZone(taking);
                 inFlight.Clear();
                 MapFacts facts = MapFacts.Read(map);
                 foreach (Thing thing in taking.Things)
@@ -182,6 +273,7 @@ namespace Weathering.Upkeep
         {
             if (building == null || !GravshipPlacementUtility.placingGravship) return;
             Spawns++;
+            PlaceZone(building);
             Dictionary<int, int> inFlight = InFlight();
             int origin;
             if (inFlight == null || !inFlight.TryGetValue(building.thingIDNumber, out origin)) return;
@@ -189,6 +281,61 @@ namespace Weathering.Upkeep
             inFlight.Remove(building.thingIDNumber);
             LastTaken++;
             LastTakenTick = Find.TickManager.TicksGame;
+        }
+
+        private void NoteZone(Gravship taking)
+        {
+            try
+            {
+                GameComponent_WeatheringUpkeep kept = GameComponent_WeatheringUpkeep.Now;
+                if (kept == null) return;
+                List<IntVec3> carried = kept.ZoneInFlight;
+                carried.Clear();
+                LastZoneNoted = 0;
+                LastZonePlaced = -1;
+                if (zone == null || zone.Count == 0) return;
+                IntVec3 from = taking.originalPosition;
+                Rot4 turned = taking.Rotation;
+                var back = new Rot4((4 - turned.AsInt) % 4);
+                foreach (IntVec3 key in taking.Foundations.Keys)
+                {
+                    IntVec3 local = turned == Rot4.North ? key : PrefabUtility.GetAdjustedLocalPosition(key, back);
+                    if (zone.Has(from + local)) carried.Add(local);
+                }
+                for (int i = 0; i < carried.Count; i++) zone.Set(from + carried[i], false);
+                LastZoneNoted = carried.Count;
+            }
+            catch (Exception e)
+            {
+                LastFailure = e.ToString();
+                Log.ErrorOnce("[Weathering] Noting the restore zone on a gravship at takeoff failed. The zone does not go with the ship: " + e, 0x57580704);
+            }
+        }
+
+        private void PlaceZone(Building building)
+        {
+            try
+            {
+                GameComponent_WeatheringUpkeep kept = GameComponent_WeatheringUpkeep.Now;
+                if (kept == null || kept.ZoneInFlight.Count == 0) return;
+                Gravship landing = Find.CurrentGravship;
+                if (landing == null) return;
+                Dictionary<Thing, PositionData.Data> placements = landing.ThingPlacements;
+                PositionData.Data placed;
+                if (placements == null || !placements.TryGetValue(building, out placed)) return;
+                IntVec3 root = building.Position - placed.local;
+                Rot4 turned = landing.Rotation;
+                List<IntVec3> carried = kept.ZoneInFlight;
+                RestoreZone here = Zone;
+                for (int i = 0; i < carried.Count; i++) here.Set(root + PrefabUtility.GetAdjustedLocalPosition(carried[i], turned), true);
+                LastZonePlaced = carried.Count;
+                carried.Clear();
+            }
+            catch (Exception e)
+            {
+                LastFailure = e.ToString();
+                Log.ErrorOnce("[Weathering] Putting down the restore zone of a landing gravship failed. The zone is not on this map: " + e, 0x57580705);
+            }
         }
 
         internal static int OriginNow(Building building, MapFacts facts, bool justLeft)
@@ -243,9 +390,21 @@ namespace Weathering.Upkeep
 
         public override void MapComponentUpdate()
         {
+            if (!chunksBound && !generatedHere)
+            {
+                try
+                {
+                    BindChunks();
+                }
+                catch (Exception e)
+                {
+                    chunksBound = true;
+                    Log.ErrorOnce("[Weathering] Tying the chunks of a loaded map to their record failed. They count from when they are next put down: " + e, 0x57580010);
+                }
+            }
             try
             {
-                AutoRestore.Step(map, zone, autoOrders, ref autoCursor);
+                AutoRestore.Step(map, zone, autoOrders, ref autoCursor, Find.TickManager.TicksGame);
             }
             catch (Exception e)
             {
@@ -345,18 +504,48 @@ namespace Weathering.Upkeep
                     }
                 }
                 savedBridges = bridges.ToSave(lying);
+                savedChunks = null;
+                savedStripped = null;
+                if (Tuning.Current.looseChunks)
+                {
+                    if (!generatedHere && !chunksBound) BindChunks();
+                    List<Thing> chunks = map.listerThings.ThingsInGroup(ThingRequestGroup.Chunk);
+                    for (int i = 0; i < chunks.Count; i++)
+                    {
+                        Thing chunk = chunks[i];
+                        if (chunk == null || !chunk.Spawned || LooseFacts.ChunkOf(chunk.def) == LooseFacts.Chunk.None) continue;
+                        int placed = ChunkPlaced(chunk);
+                        if (AgeRule.LooseWithMap(placed, map.generationTick, chunk.thingIDNumber, generatedUpTo)) continue;
+                        if (savedChunks == null) savedChunks = new Dictionary<int, int>();
+                        savedChunks[map.cellIndices.CellToIndex(chunk.Position)] = placed;
+                    }
+                }
+                if (stripped.Count > 0)
+                {
+                    var lyingCorpses = new HashSet<int>();
+                    List<Thing> corpses = map.listerThings.ThingsInGroup(ThingRequestGroup.Corpse);
+                    for (int i = 0; i < corpses.Count; i++) lyingCorpses.Add(corpses[i].thingIDNumber);
+                    savedStripped = stripped.ToSave(lyingCorpses);
+                    if (savedStripped.Count == 0) savedStripped = null;
+                }
             }
             Scribe_Collections.Look(ref saved, "restoredAt", LookMode.Value, LookMode.Value);
             Scribe_Collections.Look(ref savedOrigins, "shipOrigin", LookMode.Value, LookMode.Value);
             Scribe_Collections.Look(ref savedLandings, "shipLanded", LookMode.Value, LookMode.Value);
             Scribe_Collections.Look(ref savedBridges, "bridgeLaid", LookMode.Value, LookMode.Value);
             Scribe_Values.Look(ref generatedUpTo, "generatedUpTo", -1);
+            if (Scribe.mode != LoadSaveMode.Saving || savedChunks != null) Scribe_Collections.Look(ref savedChunks, "chunkPlaced", LookMode.Value, LookMode.Value);
+            if (Scribe.mode != LoadSaveMode.Saving || savedStripped != null) Scribe_Collections.Look(ref savedStripped, "corpseStripped", LookMode.Value, LookMode.Value);
             if (Scribe.mode == LoadSaveMode.LoadingVars || (Scribe.mode == LoadSaveMode.Saving && zone != null)) Zone.ExposeData();
             if (Scribe.mode == LoadSaveMode.PostLoadInit)
             {
                 ledger.Replace(saved);
                 ship.Replace(savedOrigins, savedLandings);
                 bridges.Replace(savedBridges);
+                chunkCells.Replace(savedChunks);
+                chunkKnown.Clear();
+                chunksBound = false;
+                stripped.Replace(savedStripped);
             }
             if (Scribe.mode == LoadSaveMode.Saving || Scribe.mode == LoadSaveMode.PostLoadInit)
             {
@@ -364,6 +553,8 @@ namespace Weathering.Upkeep
                 savedOrigins = null;
                 savedLandings = null;
                 savedBridges = null;
+                savedChunks = null;
+                savedStripped = null;
             }
         }
     }

@@ -9,6 +9,8 @@ namespace Weathering.Host
     internal sealed class ExcludeWindow : Window
     {
         private const float RowHeight = 30f;
+        private static readonly string[] LookKeys = { "WX_LookInside", "WX_LookOutline" };
+        private float[] lookWidths;
 
         private sealed class Entry
         {
@@ -28,6 +30,9 @@ namespace Weathering.Host
 
         private readonly WeatheringSettings settings;
         private readonly HashSet<string> chosen = new HashSet<string>();
+        private readonly HashSet<string> preset = new HashSet<string>();
+        private readonly List<string> backElsewhere = new List<string>();
+        private readonly HashSet<string> rim = new HashSet<string>();
         private readonly List<Entry> entries = new List<Entry>();
         private readonly List<string> groupNames = new List<string>();
         private readonly List<Row> rows = new List<Row>();
@@ -46,6 +51,7 @@ namespace Weathering.Host
         internal int EntryCount { get { return entries.Count; } }
         internal int GroupCount { get { return groupNames.Count; } }
         internal int ChosenCount { get { return chosen.Count; } }
+        internal int OutlineCount { get { return rim.Count; } }
         internal int FoundCount
         {
             get
@@ -86,7 +92,18 @@ namespace Weathering.Host
             if (settings.excluded != null)
                 for (int i = 0; i < settings.excluded.Count; i++)
                     if (!string.IsNullOrEmpty(settings.excluded[i])) chosen.Add(settings.excluded[i]);
+            if (settings.outlineOnly != null)
+                for (int i = 0; i < settings.outlineOnly.Count; i++)
+                    if (!string.IsNullOrEmpty(settings.outlineOnly[i])) rim.Add(settings.outlineOnly[i]);
             Gather();
+            var back = new HashSet<string>();
+            if (settings.included != null)
+                for (int i = 0; i < settings.included.Count; i++)
+                    if (!string.IsNullOrEmpty(settings.included[i])) back.Add(settings.included[i]);
+            foreach (string name in preset)
+                if (!back.Contains(name)) chosen.Add(name);
+            foreach (string name in back)
+                if (!preset.Contains(name)) backElsewhere.Add(name);
             Filter(true);
         }
 
@@ -112,15 +129,18 @@ namespace Weathering.Host
                     if (!names.ContainsKey(order)) names[order] = order == noMod ? (string)"WX_ExcludeNoMod".Translate() : def.modContentPack.Name;
                     entries.Add(Made(def, def.defName, order, names[order]));
                     listed.Add(def.defName);
+                    if (ApiBridge.LeftOutByDefault(def)) preset.Add(def.defName);
                 }
                 catch (Exception e)
                 {
                     Log.ErrorOnce("[Weathering] A building def could not be put on the list of buildings to leave out. It is not shown there: " + e, 0x57580700 ^ i);
                 }
             }
-            foreach (string name in chosen)
+            var named = new List<string>(chosen);
+            named.AddRange(rim);
+            foreach (string name in named)
             {
-                if (listed.Contains(name)) continue;
+                if (!listed.Add(name)) continue;
                 if (!names.ContainsKey(missing)) names[missing] = "WX_ExcludeMissing".Translate();
                 entries.Add(Made(DefDatabase<ThingDef>.GetNamedSilentFail(name), name, missing, names[missing]));
             }
@@ -156,7 +176,7 @@ namespace Weathering.Host
         private bool Finds(Entry entry, string needle)
         {
             if (needle.Length != 0 && !entry.search.Contains(needle)) return false;
-            return !onlyChosen || chosen.Contains(entry.name);
+            return !onlyChosen || chosen.Contains(entry.name) || rim.Contains(entry.name);
         }
 
         private void Filter(bool searched)
@@ -206,12 +226,53 @@ namespace Weathering.Host
 
         private void Apply()
         {
-            var next = new List<string>(chosen);
+            var next = new List<string>();
+            foreach (string name in chosen)
+                if (!preset.Contains(name)) next.Add(name);
             next.Sort(StringComparer.Ordinal);
+            var back = new List<string>(backElsewhere);
+            foreach (string name in preset)
+                if (!chosen.Contains(name)) back.Add(name);
+            back.Sort(StringComparer.Ordinal);
             settings.excluded = next;
-            ApiBridge.LeaveOut(next, true);
+            settings.included = back;
+            ApiBridge.LeaveOut(next, back, true);
             dirty = true;
             Count();
+        }
+
+        internal bool Toggle(string name)
+        {
+            if (!chosen.Remove(name)) chosen.Add(name);
+            Apply();
+            stale = true;
+            return chosen.Contains(name);
+        }
+
+        internal int PresetCount { get { return preset.Count; } }
+
+        internal void ToDefaults()
+        {
+            chosen.Clear();
+            foreach (string name in preset) chosen.Add(name);
+            Apply();
+            stale = true;
+        }
+
+        private void ApplyLook()
+        {
+            var next = new List<string>(rim);
+            next.Sort(StringComparer.Ordinal);
+            settings.outlineOnly = next;
+            ApiBridge.KeepToOutline(next, true);
+            dirty = true;
+        }
+
+        internal bool ToggleLook(string name)
+        {
+            if (!rim.Remove(name)) rim.Add(name);
+            ApplyLook();
+            return rim.Contains(name);
         }
 
         public override void PreClose()
@@ -235,10 +296,10 @@ namespace Weathering.Host
             Widgets.Label(new Rect(inRect.x, inRect.y, inRect.width - 30f, 34f), "WX_ExcludeTitle".Translate());
             Text.Font = GameFont.Small;
             GUI.color = new Color(1f, 1f, 1f, 0.7f);
-            Widgets.Label(new Rect(inRect.x, inRect.y + 36f, inRect.width, 44f), "WX_ExcludeHow".Translate());
+            Widgets.Label(new Rect(inRect.x, inRect.y + 36f, inRect.width, 64f), "WX_ExcludeHow".Translate());
             GUI.color = Color.white;
 
-            var line = new Rect(inRect.x, inRect.y + 86f, inRect.width, 30f);
+            var line = new Rect(inRect.x, inRect.y + 106f, inRect.width, 30f);
             string searchLabel = "WX_ExcludeSearch".Translate();
             float labelWidth = Text.CalcSize(searchLabel).x + 8f;
             Text.Anchor = TextAnchor.MiddleLeft;
@@ -305,6 +366,12 @@ namespace Weathering.Host
             }
 
             if (Widgets.ButtonText(new Rect(inRect.center.x - 80f, inRect.yMax - 36f, 160f, 36f), "CloseButton".Translate())) Close();
+            if (preset.Count > 0)
+            {
+                var defaults = new Rect(inRect.x, inRect.yMax - 36f, 220f, 36f);
+                TooltipHandler.TipRegion(defaults, "WX_ExcludeDefaultsTip".Translate());
+                if (Widgets.ButtonText(defaults, "WX_ExcludeDefaults".Translate())) ToDefaults();
+            }
         }
 
         private bool Head(Rect at, int group)
@@ -372,20 +439,58 @@ namespace Weathering.Host
                         unchecked((int)0x57580780 ^ entry.def.shortHash));
                 }
             }
-            float nameWidth = Mathf.Min(300f, at.width * 0.4f);
-            float labelWidth = at.width - 118f - nameWidth - 8f;
+            if (lookWidths == null)
+            {
+                lookWidths = new float[LookKeys.Length];
+                for (int k = 0; k < LookKeys.Length; k++) lookWidths[k] = Text.CalcSize(LookKeys[k].Translate()).x + 6f + 24f;
+            }
+            float lookWidth = lookWidths[0] + 14f + lookWidths[1];
+            var look = new Rect(at.xMax - lookWidth - 6f, at.y + 3f, lookWidth, 24f);
+            bool lookChanged = false;
+            if (!left)
+            {
+                int picked = rim.Contains(entry.name) ? 1 : 0;
+                float x = look.x;
+                for (int k = 0; k < LookKeys.Length; k++)
+                {
+                    var cell = new Rect(x, look.y, lookWidths[k], look.height);
+                    x = cell.xMax + 14f;
+                    TooltipHandler.TipRegion(cell, (LookKeys[k] + "Tip").Translate());
+                    GUI.color = picked == k ? Color.white : new Color(1f, 1f, 1f, 0.6f);
+                    Text.Anchor = TextAnchor.MiddleRight;
+                    Widgets.Label(new Rect(cell.x, cell.y, cell.width - 24f - 6f, cell.height), LookKeys[k].Translate());
+                    Text.Anchor = TextAnchor.UpperLeft;
+                    GUI.color = Color.white;
+                    if (!Widgets.RadioButtonLabeled(cell, "", picked == k, false) || picked == k) continue;
+                    if (k == 1) rim.Add(entry.name);
+                    else rim.Remove(entry.name);
+                    ApplyLook();
+                    lookChanged = true;
+                }
+            }
+            else if (preset.Contains(entry.name))
+            {
+                TooltipHandler.TipRegion(look, "WX_ExcludePresetTip".Translate());
+                GUI.color = new Color(1f, 1f, 1f, 0.6f);
+                Text.Anchor = TextAnchor.MiddleRight;
+                Widgets.Label(look, "WX_ExcludePreset".Translate());
+                Text.Anchor = TextAnchor.UpperLeft;
+                GUI.color = Color.white;
+            }
+            float nameWidth = Mathf.Min(220f, at.width * 0.28f);
+            float labelWidth = at.width - 118f - nameWidth - lookWidth - 30f;
             Text.Anchor = TextAnchor.MiddleLeft;
             Text.WordWrap = false;
             Widgets.Label(new Rect(at.x + 118f, at.y, labelWidth, at.height), entry.label.Truncate(labelWidth));
             Text.Anchor = TextAnchor.MiddleRight;
             Text.Font = GameFont.Tiny;
             GUI.color = new Color(1f, 1f, 1f, 0.5f);
-            Widgets.Label(new Rect(at.xMax - nameWidth - 4f, at.y, nameWidth, at.height), entry.name.Truncate(nameWidth));
+            Widgets.Label(new Rect(look.x - nameWidth - 18f, at.y, nameWidth, at.height), entry.name.Truncate(nameWidth));
             GUI.color = Color.white;
             Text.Font = GameFont.Small;
             Text.WordWrap = true;
             Text.Anchor = TextAnchor.UpperLeft;
-            if (!Widgets.ButtonInvisible(at)) return false;
+            if (lookChanged || !Widgets.ButtonInvisible(new Rect(at.x, at.y, look.x - 4f - at.x, at.height))) return false;
             if (left) chosen.Remove(entry.name);
             else chosen.Add(entry.name);
             return true;

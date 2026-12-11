@@ -32,7 +32,7 @@ namespace Weathering.Render
             return moved;
         }
 
-        private static ulong Key(ulong kind, Color32 color, Color32 beyond, int ride, float dusty, int flags)
+        internal static ulong Key(ulong kind, Color32 color, Color32 beyond, int ride, float dusty, int flags)
         {
             ulong hash = PlaneShapes.Step(1469598103934665603UL ^ kind, (uint)(color.r | (color.g << 8) | (color.b << 16) | (color.a << 24)));
             hash = PlaneShapes.Step(hash, (uint)(beyond.r | (beyond.g << 8) | (beyond.b << 16) | (beyond.a << 24)));
@@ -46,7 +46,7 @@ namespace Weathering.Render
             PlaneShapes.Plane plane = PlaneShapes.Of(MeshPool.plane10);
             if (plane == null) return 0;
             var color = OverlayMaterials.ColorOf(item.amounts);
-            float dusty = OverlayMaterials.DustShift(item.amounts);
+            float dusty = OverlayMaterials.DustShift(item.amounts) + OverlayMaterials.LookShift(item.thing.def);
             int number = 1 + (int)(Hash.Mix(item.thing.thingIDNumber, 7919) % 100U);
             Mesh mesh = PlaneMesh(plane, Key(1UL, color, color, number, dusty, 0), frame, number, dusty, color);
             if (mesh == null) return 0;
@@ -57,7 +57,7 @@ namespace Weathering.Render
             return 1;
         }
 
-        private static Mesh PlaneMesh(PlaneShapes.Plane plane, ulong key, int frame, int number, float dusty, Color32 color)
+        internal static Mesh PlaneMesh(PlaneShapes.Plane plane, ulong key, int frame, int number, float dusty, Color32 color)
         {
             Mesh mesh;
             if (PartMeshes.TryGet(key, frame, out mesh)) return mesh;
@@ -81,7 +81,7 @@ namespace Weathering.Render
             PlaneShapes.Plane plane = PlaneShapes.Of(mirrored ? MeshPool.plane10Flip : MeshPool.plane10);
             if (plane == null) return 0;
             var color = OverlayMaterials.ColorOf(item.amounts);
-            float dusty = OverlayMaterials.DustShift(item.amounts);
+            float dusty = OverlayMaterials.DustShift(item.amounts) + OverlayMaterials.LookShift(item.thing.def);
             int number = 1 + (int)(Hash.Mix(item.thing.thingIDNumber, 8101 + item.index) % 100U);
             Mesh mesh = PlaneMesh(plane, Key(mirrored ? 7UL : 6UL, color, color, number, dusty, 0), frame, number, dusty, color);
             if (mesh == null) return 0;
@@ -112,7 +112,7 @@ namespace Weathering.Render
             bool highPlus = upDown ? high.z > 0f : high.x > 0f;
             var color = OverlayMaterials.ColorOf(item.amounts);
             var beyond = OverlayMaterials.ColorOf(item.other);
-            float dusty = OverlayMaterials.DustShift(item.amounts.dust >= item.other.dust ? item.amounts : item.other);
+            float dusty = OverlayMaterials.DustShift(item.amounts, item.other) + OverlayMaterials.LookShift(item.thing.def);
             var scale = new Vector3(wide, 1f, deep);
             int quads = 0;
             for (int panel = 0; panel < 2; panel++)

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using RimWorld;
 using Verse;
 using Weathering.Core;
+using Weathering.Sources;
 
 namespace Weathering.Upkeep
 {
@@ -13,6 +14,78 @@ namespace Weathering.Upkeep
         internal int mode = AutoRestore.Off, tuning = -1;
         internal float threshold = -1f;
         internal int check;
+
+        private struct Passes
+        {
+            internal int count, last;
+        }
+
+        private readonly Dictionary<int, Passes> passed = new Dictionary<int, Passes>();
+        private readonly Dictionary<int, int> setAside = new Dictionary<int, int>();
+        private readonly List<Building> givenUp = new List<Building>();
+        private readonly List<int> expired = new List<int>();
+        private int pruneAt = 512;
+        internal int failsInRow, pausedUntil;
+
+        internal int SetAsideCount
+        {
+            get { return setAside.Count; }
+        }
+
+        internal void Passed(Building building, int now)
+        {
+            int id = building.thingIDNumber;
+            Passes passes;
+            passed.TryGetValue(id, out passes);
+            bool before = passes.count >= AutoRule.MostPasses;
+            bool over = AutoRule.PassedOver(ref passes.count, ref passes.last, now);
+            passed[id] = passes;
+            if (over && !before) givenUp.Add(building);
+        }
+
+        internal void Takeable(Building building)
+        {
+            if (passed.Count > 0) passed.Remove(building.thingIDNumber);
+        }
+
+        internal bool IsSetAside(Thing thing, int now)
+        {
+            if (setAside.Count == 0 || thing == null) return false;
+            int until;
+            if (!setAside.TryGetValue(thing.thingIDNumber, out until)) return false;
+            if (until > now && until - now <= AutoRule.SetAsideTicks) return true;
+            setAside.Remove(thing.thingIDNumber);
+            return false;
+        }
+
+        internal void SetAside(Thing thing, int now, int ticks)
+        {
+            if (thing == null) return;
+            if (setAside.Count >= pruneAt)
+            {
+                expired.Clear();
+                foreach (KeyValuePair<int, int> pair in setAside)
+                    if (pair.Value <= now || pair.Value - now > AutoRule.SetAsideTicks) expired.Add(pair.Key);
+                for (int i = 0; i < expired.Count; i++) setAside.Remove(expired[i]);
+                expired.Clear();
+                pruneAt = setAside.Count * 2 > 512 ? setAside.Count * 2 : 512;
+            }
+            setAside[thing.thingIDNumber] = now + ticks;
+        }
+
+        internal void DropGivenUp(int now)
+        {
+            if (givenUp.Count == 0) return;
+            for (int i = 0; i < givenUp.Count; i++)
+            {
+                Building building = givenUp[i];
+                Passes passes;
+                if (building == null || !passed.TryGetValue(building.thingIDNumber, out passes) || passes.count < AutoRule.MostPasses) continue;
+                Remove(building);
+                SetAside(building, now, AutoRule.SetAsideTicks);
+            }
+            givenUp.Clear();
+        }
 
         internal int Count
         {
@@ -37,6 +110,7 @@ namespace Weathering.Upkeep
         internal void Remove(Thing thing)
         {
             if (thing == null || list.Count == 0 || !ids.Remove(thing.thingIDNumber)) return;
+            passed.Remove(thing.thingIDNumber);
             for (int i = list.Count - 1; i >= 0; i--)
                 if (list[i] == thing)
                 {
@@ -47,6 +121,12 @@ namespace Weathering.Upkeep
 
         internal void Clear()
         {
+            passed.Clear();
+            setAside.Clear();
+            pruneAt = 512;
+            givenUp.Clear();
+            failsInRow = 0;
+            pausedUntil = 0;
             if (list.Count == 0) return;
             list.Clear();
             ids.Clear();
@@ -66,20 +146,46 @@ namespace Weathering.Upkeep
 
         internal static long Looked, Ordered;
 
-        private static bool InRange(int mode, Area home, RestoreZone zone, IntVec3 at)
+        internal static bool OnZone(RestoreZone zone, Building building)
         {
-            return mode == Zone ? zone != null && zone.Has(at) : home != null && home[at];
+            if (zone == null || zone.Count == 0) return false;
+            CellRect rect = building.OccupiedRect();
+            for (int z = rect.minZ; z <= rect.maxZ; z++)
+                for (int x = rect.minX; x <= rect.maxX; x++)
+                    if (zone.Has(new IntVec3(x, 0, z))) return true;
+            return false;
+        }
+
+        internal static bool BesideZone(RestoreZone zone, Building building)
+        {
+            if (zone == null || zone.Count == 0) return false;
+            Weatherable.Kind kind = Weatherable.KindOf(building.def);
+            if (kind != Weatherable.Kind.Wall && kind != Weatherable.Kind.Door) return false;
+            CellRect rect = building.OccupiedRect();
+            for (int x = rect.minX; x <= rect.maxX; x++)
+                if (zone.Has(new IntVec3(x, 0, rect.minZ - 1)) || zone.Has(new IntVec3(x, 0, rect.maxZ + 1))) return true;
+            for (int z = rect.minZ; z <= rect.maxZ; z++)
+                if (zone.Has(new IntVec3(rect.minX - 1, 0, z)) || zone.Has(new IntVec3(rect.maxX + 1, 0, z))) return true;
+            return false;
+        }
+
+        internal static bool InRange(int mode, Area home, RestoreZone zone, Building building)
+        {
+            if (mode != Zone) return home != null && home[building.Position];
+            return OnZone(zone, building) || BesideZone(zone, building);
         }
 
         internal static bool Wanted(Map map, RestoreZone zone, AutoOrders orders, Thing thing)
         {
             int mode = Mode;
             if (mode == Off || !UpkeepSwitch.Enabled || orders == null || !orders.Has(thing) || !thing.Spawned) return false;
+            var building = thing as Building;
+            if (building == null) return false;
             Area home = mode == Home && map.areaManager != null ? map.areaManager.Home : null;
-            return InRange(mode, home, zone, thing.Position);
+            return InRange(mode, home, zone, building);
         }
 
-        internal static void Step(Map map, RestoreZone zone, AutoOrders orders, ref int cursor)
+        internal static void Step(Map map, RestoreZone zone, AutoOrders orders, ref int cursor, int now)
         {
             int mode = Mode;
             Func<Building, Amounts> amountOf = AmountOf;
@@ -115,12 +221,13 @@ namespace Weathering.Upkeep
                     return;
                 }
             }
+            orders.DropGivenUp(now);
             int held = orders.Count;
             if (held > 0)
             {
                 if (orders.check >= held || orders.check < 0) orders.check = 0;
                 Building again = orders.At(orders.check);
-                if (again == null || !again.Spawned || !InRange(mode, home, zone, again.Position)) orders.Remove(again);
+                if (again == null || !again.Spawned || !InRange(mode, home, zone, again)) orders.Remove(again);
                 else orders.check++;
             }
             List<Building> buildings = map.listerBuildings.allBuildingsColonist;
@@ -144,7 +251,7 @@ namespace Weathering.Upkeep
                     Looked++;
                     if (building == null || !building.Spawned) continue;
                     IntVec3 at = building.Position;
-                    if (home != null ? !home[at] : !zone.Has(at)) continue;
+                    if (!InRange(mode, home, zone, building) || orders.IsSetAside(building, now)) continue;
                     bool due = AutoRule.Due(amountOf(building), threshold);
                     if (due && !orders.Has(building) && !at.Fogged(map) && !building.IsForbidden(player) && designations.DesignationOn(building, def) == null)
                     {

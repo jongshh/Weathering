@@ -57,6 +57,19 @@ namespace Weathering.Core
             return said;
         }
 
+        internal static MaterialFactors Scaled(MaterialFactors of, float moss, float grime, float dust)
+        {
+            of.moss *= Factor(moss);
+            of.grime *= Factor(grime);
+            of.dust *= Factor(dust);
+            return of;
+        }
+
+        private static float Factor(float value)
+        {
+            return !(value >= 0f) ? 0f : value > Most ? Most : value;
+        }
+
         internal static MaterialFactors Of(MaterialKind kind, float rustiness, Tuning tuning)
         {
             int k = (int)kind;

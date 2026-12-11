@@ -8,7 +8,7 @@ namespace Weathering.Core
         {
             if (distance < 1 || distance > Radius) return default(Amounts);
             float keep = 1f - (distance - 1) / (float)Radius;
-            return new Amounts((byte)(wall.moss * keep + 0.5f), (byte)(wall.grime * keep + 0.5f), 0, 0, (byte)(wall.dust * keep + 0.5f));
+            return new Amounts((byte)(wall.moss * keep + 0.5f), (byte)(wall.grime * keep + 0.5f), 0, 0, (byte)(wall.dust * keep + 0.5f), (byte)(wall.ivy * keep + 0.5f));
         }
 
         internal static void Nearest(int[] sources, int width, int height, int[] nearest, int[] distance, int[] queue)

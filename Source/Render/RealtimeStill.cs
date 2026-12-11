@@ -144,7 +144,7 @@ namespace Weathering.Render
 
             var color = OverlayMaterials.ColorOf(item.amounts);
             var beyond = OverlayMaterials.ColorOf(item.other);
-            float dusty = OverlayMaterials.DustShift(item.amounts.dust >= item.other.dust ? item.amounts : item.other);
+            float dusty = OverlayMaterials.DustShift(item.amounts, item.other) + OverlayMaterials.LookShift(item.thing.def);
             bool faces = item.door != null;
             bool upDown = item.door != null && item.door.Rotation.IsVertical;
             Vector3 middle = item.door != null ? item.door.DrawPos : at;
@@ -178,7 +178,7 @@ namespace Weathering.Render
             at.y += OverlayMaterials.YOffset;
             float ride = 2f * (1 + (int)(Hash.Mix(item.thing.thingIDNumber, 7919) % 100U));
             var color = OverlayMaterials.ColorOf(item.amounts);
-            float dusty = OverlayMaterials.DustShift(item.amounts);
+            float dusty = OverlayMaterials.DustShift(item.amounts) + OverlayMaterials.LookShift(item.thing.def);
             int first = sub.verts.Count;
             for (int k = 0; k < plane.verts.Length; k++)
             {
@@ -213,7 +213,7 @@ namespace Weathering.Render
                 float ride = 2f * (1 + (int)(Hash.Mix(door.thingIDNumber, 7717 + panel + (item.upper ? 2 : 0)) % 100U));
                 var color = OverlayMaterials.ColorOf(item.amounts);
                 var beyond = OverlayMaterials.ColorOf(item.other);
-                float dusty = OverlayMaterials.DustShift(item.amounts.dust >= item.other.dust ? item.amounts : item.other);
+                float dusty = OverlayMaterials.DustShift(item.amounts, item.other) + OverlayMaterials.LookShift(item.thing.def);
                 for (int strip = 0; strip < 3; strip++)
                 {
                     int first = sub.verts.Count;

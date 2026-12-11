@@ -19,16 +19,24 @@ namespace Weathering.Host
         public float rustStrength = 1f;
         public float sootStrength = 1f;
         public float dustStrength = 1f;
+        public int dustStyle;
+        public int mossStyle = 1;
+        public bool ivy = true;
+        public float ivyStrength = IvyStrengthDefault;
+        internal const float IvyStrengthDefault = 1.5f;
         public float daysToFull = DaysToFullDefault;
         public int updateDays = 15;
         public float cap = 1f;
         public bool placeOutdoor = true, placeIndoor = true, placeSpace = true, placeUnderground = true;
         public bool playerOwned = true;
+        public bool freshStart;
+        public bool looseChunks;
+        public bool looseBones;
         public bool restoreOrder = true;
         public float hideFarZoom = HideFarDefault;
         internal const float HideFarDefault = 36f, HideFarLeast = 12f, HideFarNever = 123f;
         internal const float DaysToFullDefault = 360f;
-        internal static readonly float[] DefaultDensity = { 1f, 0.4f, 1f, 0.4f, 1f };
+        internal static readonly float[] DefaultDensity = { 1f, 0.4f, 1f, 0.4f, 1f, 1f };
 
         internal float HideThingsBeyond { get { return hideFarZoom >= HideFarNever ? 0f : Mathf.Max(HideFarLeast, hideFarZoom); } }
         public bool restoreGizmo = true;
@@ -41,8 +49,8 @@ namespace Weathering.Host
         public float settlementDaysMin = 30f;
         public float settlementDaysMax = 120f;
         public float[] markDensity = (float[])DefaultDensity.Clone();
-        public float[] markVivid = { 1f, 1f, 1f, 1f, 1f };
-        internal static readonly string[] MarkNames = { "moss", "stain", "rust", "soot", "dust" };
+        public float[] markVivid = { 1f, 1f, 1f, 1f, 1f, 1f };
+        internal static readonly string[] MarkNames = { "moss", "stain", "rust", "soot", "dust", "ivy" };
 
         public float[] materialMoss = (float[])MaterialRule.DefaultMoss.Clone();
         public float[] materialGrime = (float[])MaterialRule.DefaultGrime.Clone();
@@ -52,12 +60,20 @@ namespace Weathering.Host
         internal static readonly string[] KindNames = { "Other", "Wood", "Stone", "RustingMetal", "Metal", "Fabric", "Leather" };
 
         public List<string> excluded = new List<string>();
+        public List<string> included = new List<string>();
+        public List<string> outlineOnly = new List<string>();
 
         public override void ExposeData()
         {
             Scribe_Collections.Look(ref excluded, "excludedDefs", LookMode.Value);
             if (excluded == null) excluded = new List<string>();
             if (Scribe.mode == LoadSaveMode.LoadingVars) excluded.RemoveAll(name => string.IsNullOrEmpty(name));
+            Scribe_Collections.Look(ref included, "includedDefs", LookMode.Value);
+            if (included == null) included = new List<string>();
+            if (Scribe.mode == LoadSaveMode.LoadingVars) included.RemoveAll(name => string.IsNullOrEmpty(name));
+            Scribe_Collections.Look(ref outlineOnly, "outlineOnlyDefs", LookMode.Value);
+            if (outlineOnly == null) outlineOnly = new List<string>();
+            if (Scribe.mode == LoadSaveMode.LoadingVars) outlineOnly.RemoveAll(name => string.IsNullOrEmpty(name));
             Scribe_Values.Look(ref enabled, "enabled", true);
             Scribe_Values.Look(ref moss, "moss", true);
             Scribe_Values.Look(ref stain, "stain", true);
@@ -69,6 +85,10 @@ namespace Weathering.Host
             Scribe_Values.Look(ref rustStrength, "rustStrength", 1f);
             Scribe_Values.Look(ref sootStrength, "sootStrength", 1f);
             Scribe_Values.Look(ref dustStrength, "dustStrength", 1f);
+            Scribe_Values.Look(ref dustStyle, "dustStyle", 0);
+            Scribe_Values.Look(ref ivy, "ivy", true);
+            Scribe_Values.Look(ref mossStyle, "mossStyle", 1);
+            Scribe_Values.Look(ref ivyStrength, "ivyStrength", IvyStrengthDefault);
             Scribe_Values.Look(ref daysToFull, "daysToFull", DaysToFullDefault);
             Scribe_Values.Look(ref updateDays, "updateDays", 15);
             Scribe_Values.Look(ref cap, "cap", 1f);
@@ -77,6 +97,9 @@ namespace Weathering.Host
             Scribe_Values.Look(ref placeSpace, "placeSpace", true);
             Scribe_Values.Look(ref placeUnderground, "placeUnderground", true);
             Scribe_Values.Look(ref playerOwned, "playerOwned", true);
+            Scribe_Values.Look(ref freshStart, "freshStart", false);
+            Scribe_Values.Look(ref looseChunks, "looseChunks", false);
+            Scribe_Values.Look(ref looseBones, "looseBones", false);
             Scribe_Values.Look(ref restoreOrder, "restoreOrder", true);
             Scribe_Values.Look(ref hideFarZoom, "hideFarZoom", HideFarDefault);
             Scribe_Values.Look(ref restoreGizmo, "restoreGizmo", true);
@@ -104,7 +127,7 @@ namespace Weathering.Host
             }
             Scribe_Values.Look(ref materialRust, "materialRustingMetalRust", MaterialRule.DefaultRust);
             if (markDensity == null || markDensity.Length != MarkNames.Length) markDensity = (float[])DefaultDensity.Clone();
-            if (markVivid == null || markVivid.Length != MarkNames.Length) markVivid = new[] { 1f, 1f, 1f, 1f, 1f };
+            if (markVivid == null || markVivid.Length != MarkNames.Length) markVivid = new[] { 1f, 1f, 1f, 1f, 1f, 1f };
             for (int mark = 0; mark < MarkNames.Length; mark++)
             {
                 Scribe_Values.Look(ref markDensity[mark], MarkNames[mark] + "Density", DefaultDensity[mark]);
@@ -126,6 +149,10 @@ namespace Weathering.Host
             rustStrength = fresh.rustStrength;
             sootStrength = fresh.sootStrength;
             dustStrength = fresh.dustStrength;
+            dustStyle = fresh.dustStyle;
+            ivy = fresh.ivy;
+            mossStyle = fresh.mossStyle;
+            ivyStrength = fresh.ivyStrength;
             daysToFull = fresh.daysToFull;
             updateDays = fresh.updateDays;
             cap = fresh.cap;
@@ -134,6 +161,9 @@ namespace Weathering.Host
             placeSpace = fresh.placeSpace;
             placeUnderground = fresh.placeUnderground;
             playerOwned = fresh.playerOwned;
+            freshStart = fresh.freshStart;
+            looseChunks = fresh.looseChunks;
+            looseBones = fresh.looseBones;
             restoreOrder = fresh.restoreOrder;
             hideFarZoom = fresh.hideFarZoom;
             restoreGizmo = fresh.restoreGizmo;
@@ -151,7 +181,7 @@ namespace Weathering.Host
             settlementDaysMin = fresh.settlementDaysMin;
             settlementDaysMax = fresh.settlementDaysMax;
             markDensity = (float[])DefaultDensity.Clone();
-            markVivid = new[] { 1f, 1f, 1f, 1f, 1f };
+            markVivid = new[] { 1f, 1f, 1f, 1f, 1f, 1f };
             ResetMaterials();
         }
 
@@ -186,6 +216,7 @@ namespace Weathering.Host
                 stampRustColor = Colour(plain.stampRustColor, 2),
                 stampSootColor = Colour(plain.stampSootColor, 3),
                 stampDustColor = Colour(plain.stampDustColor, 4),
+                stampIvyColor = Colour(plain.stampIvyColor, 5),
                 enabled = enabled,
                 moss = moss,
                 grime = stain,
@@ -197,6 +228,10 @@ namespace Weathering.Host
                 rustStrength = Mathf.Clamp(rustStrength, 0f, 2f),
                 sootStrength = Mathf.Clamp(sootStrength, 0f, 2f),
                 dustStrength = Mathf.Clamp(dustStrength, 0f, 2f),
+                dustStyle = dustStyle >= 0 && dustStyle < Tuning.DustStyles ? dustStyle : 0,
+                ivy = ivy,
+                mossStyle = mossStyle >= 0 && mossStyle < Tuning.MossStyles ? mossStyle : 1,
+                ivyStrength = Mathf.Clamp(ivyStrength, 0f, 2f),
                 daysToFull = Mathf.Clamp(daysToFull, 30f, 600f),
                 updateDays = Mathf.Clamp(updateDays, 1, 120),
                 cap = Mathf.Clamp01(cap),
@@ -205,6 +240,9 @@ namespace Weathering.Host
                 placeSpace = placeSpace,
                 placeUnderground = placeUnderground,
                 playerOwned = playerOwned,
+                freshStart = freshStart,
+                looseChunks = looseChunks,
+                looseBones = looseBones,
                 settlementDaysMin = Mathf.Clamp(Mathf.Min(settlementDaysMin, settlementDaysMax), 0f, 240f),
                 settlementDaysMax = Mathf.Clamp(Mathf.Max(settlementDaysMin, settlementDaysMax), 0f, 240f),
                 materialMoss = Limited(materialMoss, MaterialRule.DefaultMoss),
@@ -217,9 +255,9 @@ namespace Weathering.Host
         internal string Signature()
         {
             return enabled + "|" + moss + "|" + stain + "|" + rust + "|" + soot + "|" + mossStrength + "|" + stainStrength + "|" + rustStrength + "|" + sootStrength + "|" + dust + "|" + dustStrength
-                + "|" + daysToFull + "|" + updateDays + "|" + cap + "|" + placeOutdoor + placeIndoor + placeSpace + placeUnderground + playerOwned + "|" + settlementDaysMin + "|" + settlementDaysMax
+                + "|" + daysToFull + "|" + updateDays + "|" + cap + "|" + placeOutdoor + placeIndoor + placeSpace + placeUnderground + playerOwned + looseChunks + looseBones + freshStart + "|" + settlementDaysMin + "|" + settlementDaysMax
                 + "|" + string.Join(",", markDensity) + "|" + string.Join(",", markVivid)
-                + "|" + string.Join(",", materialMoss) + "|" + string.Join(",", materialGrime) + "|" + string.Join(",", materialDust) + "|" + materialRust;
+                + "|" + string.Join(",", materialMoss) + "|" + string.Join(",", materialGrime) + "|" + string.Join(",", materialDust) + "|" + materialRust + "|" + dustStyle + "|" + ivy + "|" + ivyStrength + "|" + mossStyle;
         }
     }
 }

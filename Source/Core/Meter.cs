@@ -24,7 +24,8 @@ namespace Weathering.Core
         internal const int Auto = 7;
         internal const int Count = 8;
 
-        internal const int PartScan = 0, PartSoot = 1, PartObjects = 2, PartWalls = 3, PartFloors = 4, PartFinalize = 5, PartCount = 6;
+        internal const int PartScan = 0, PartSoot = 1, PartObjects = 2, PartWalls = 3, PartFloors = 4, PartFinalize = 5;
+        internal const int PartRetire = 6, PartPage = 7, PartSettle = 8, PartUpload = 9, PartRead = 10, PartApply = 11, PartCount = 12;
 
         internal const double BakeBudgetMs = 0.8;
 
@@ -90,22 +91,28 @@ namespace Weathering.Core
             get { return Ms(frameTicks); }
         }
 
-        private static bool reserved;
+        internal const int ForStill = 1, ForCache = 2;
+        private static int reserved;
 
         internal static bool Reserved
         {
-            get { return reserved; }
+            get { return reserved != 0; }
         }
 
-        internal static void Reserve()
+        internal static bool ReservedFor(int who)
         {
-            reserved = true;
+            return (reserved & who) != 0;
         }
 
-        internal static bool TakeReservation()
+        internal static void Reserve(int who)
         {
-            bool was = reserved;
-            reserved = false;
+            reserved |= who;
+        }
+
+        internal static bool TakeReservation(int who)
+        {
+            bool was = (reserved & who) != 0;
+            reserved &= ~who;
             return was;
         }
 

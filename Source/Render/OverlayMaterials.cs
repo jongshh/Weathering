@@ -58,6 +58,8 @@ namespace Weathering.Render
             material.SetColor("_WeatheringRust", Look(t.stampRustColor));
             material.SetColor("_WeatheringSoot", Look(t.stampSootColor));
             material.SetColor("_WeatheringDust", Look(t.stampDustColor));
+            material.SetColor("_WeatheringIvy", Look(IvyColour));
+            material.SetVector("_WeatheringStyle", new Vector4(t.mossStyle, 0f, 0f, t.dustStyle));
         }
 
         internal static Color32 ColorOf(Amounts amounts)
@@ -71,11 +73,42 @@ namespace Weathering.Render
             return (byte)(both > 255 ? 255 : both);
         }
 
+        internal const int IvySteps = 16;
+
+        internal static System.Func<ThingDef, bool> RimOnly;
+        internal const float RimShift = 2f * (IvySteps + 1) * 11;
+
+        internal static bool IsRimOnly(ThingDef def)
+        {
+            System.Func<ThingDef, bool> ask = RimOnly;
+            return ask != null && def != null && ask(def);
+        }
+
+        internal static float LookShift(ThingDef def)
+        {
+            return IsRimOnly(def) ? RimShift : 0f;
+        }
+
         internal static float DustShift(Amounts amounts)
         {
+            return 2f * (IvyStep(amounts.ivy) + (IvySteps + 1) * DustStep(amounts));
+        }
+
+        internal static float DustShift(Amounts one, Amounts other)
+        {
+            return 2f * (IvyStep(one.ivy <= other.ivy ? one.ivy : other.ivy) + (IvySteps + 1) * DustStep(one.dust >= other.dust ? one : other));
+        }
+
+        private static int DustStep(Amounts amounts)
+        {
             int both = amounts.moss + amounts.dust;
-            if (both <= 0 || amounts.dust == 0) return 0f;
-            return 2f * Mathf.Round(10f * amounts.dust / both);
+            if (both <= 0 || amounts.dust == 0) return 0;
+            return Mathf.RoundToInt(10f * amounts.dust / both);
+        }
+
+        private static int IvyStep(byte ivy)
+        {
+            return ivy < Channel.MinVisible ? 0 : (ivy * IvySteps + 254) / 255;
         }
 
         internal static ulong OwnFlag
@@ -111,22 +144,43 @@ namespace Weathering.Render
             return true;
         }
 
+        internal static bool TryStyle(out Vector4 style)
+        {
+            style = default(Vector4);
+            if (outlineMaterials.Count == 0 || outlineMaterials[0] == null) return false;
+            style = outlineMaterials[0].GetVector("_WeatheringStyle");
+            return true;
+        }
+
         internal static void Forget(Material material)
         {
             outlineMaterials.Remove(material);
         }
 
         private static int coloured = -1;
+        private static float climateWet = -1f, climateWarm = -1f, climateDry = -1f;
+        private static float[] ivyColour;
 
-        internal static void Fresh()
+        internal static float[] IvyColour
         {
-            if (coloured == Tuning.Version) return;
+            get { return ivyColour ?? Tuning.Current.stampIvyColor; }
+        }
+
+        internal static void Fresh(float wetness, float warmth, float dryness)
+        {
+            bool moved = Mathf.Abs(wetness - climateWet) > 0.004f || Mathf.Abs(warmth - climateWarm) > 0.004f || Mathf.Abs(dryness - climateDry) > 0.004f;
+            if (coloured == Tuning.Version && !moved) return;
             coloured = Tuning.Version;
+            climateWet = wetness;
+            climateWarm = warmth;
+            climateDry = dryness;
+            ivyColour = ColourRule.Climate(Tuning.Current.stampIvyColor, wetness, warmth, dryness);
             ApplyAll();
         }
 
         internal static void ApplyAll()
         {
+            if (climateWet >= 0f) ivyColour = ColourRule.Climate(Tuning.Current.stampIvyColor, climateWet, climateWarm, climateDry);
             for (int i = 0; i < outlineMaterials.Count; i++) ApplyOutline(outlineMaterials[i]);
         }
 

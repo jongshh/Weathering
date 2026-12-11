@@ -24,6 +24,39 @@ namespace Weathering.Sources
             return answer;
         }
 
+        private static readonly Dictionary<Type, bool> compOwn = new Dictionary<Type, bool>();
+
+        internal static bool CompPrints(Type type)
+        {
+            if (type == null) return false;
+            bool answer;
+            if (compOwn.TryGetValue(type, out answer)) return answer;
+            MethodInfo print = DrawScan.Find(type, "PostPrintOnto", printArguments);
+            answer = print != null && print.DeclaringType != null && print.DeclaringType.Assembly != typeof(Thing).Assembly;
+            compOwn[type] = answer;
+            return answer;
+        }
+
+        private static readonly Dictionary<Type, bool> outside = new Dictionary<Type, bool>();
+
+        internal static bool HasOutsideComp(ThingWithComps thing)
+        {
+            List<ThingComp> comps = thing.AllComps;
+            if (comps == null) return false;
+            for (int i = 0; i < comps.Count; i++)
+            {
+                Type type = comps[i].GetType();
+                bool answer;
+                if (!outside.TryGetValue(type, out answer))
+                {
+                    answer = type.Assembly != typeof(Thing).Assembly;
+                    outside[type] = answer;
+                }
+                if (answer) return true;
+            }
+            return false;
+        }
+
         private struct Tile
         {
             public float uMin, uMax, vMin, vMax;

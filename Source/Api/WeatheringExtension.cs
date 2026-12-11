@@ -33,6 +33,7 @@ namespace Weathering.Api
     public sealed class WeatheringExtension : DefModExtension
     {
         public bool exclude;
+        public bool excludeByDefault;
         public float mossFactor = 1f;
         public float grimeFactor = 1f;
         public float sootFactor = 1f;
@@ -45,5 +46,8 @@ namespace Weathering.Api
 
         public float stuffRustFactor = -1f;
         public WeatheringMaterial stuffKind = WeatheringMaterial.Auto;
+        public float stuffMossFactor = 1f;
+        public float stuffGrimeFactor = 1f;
+        public float stuffDustFactor = 1f;
     }
 }

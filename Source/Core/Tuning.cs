@@ -10,6 +10,7 @@ namespace Weathering.Core
         public float[] stampRustColor = { 0.50f, 0.27f, 0.13f, 0.88f };
         public float[] stampSootColor = { 0.06f, 0.055f, 0.05f, 0.72f };
         public float[] stampDustColor = { 0.74f, 0.65f, 0.48f, 0.62f };
+        public float[] stampIvyColor = { 0.54f, 0.61f, 0.325f, 0.96f };
 
         public float rustBlend = 0.22f;
 
@@ -19,11 +20,19 @@ namespace Weathering.Core
         public bool soot = true;
         public bool rust = true;
         public bool dust = true;
+        public bool ivy;
+        public float ivyStrength = 1f;
         public float mossStrength = 1f;
         public float grimeStrength = 1f;
         public float sootStrength = 1f;
         public float rustStrength = 1f;
         public float dustStrength = 1f;
+
+        internal const int DustStyles = 2;
+        public int dustStyle;
+
+        internal const int MossStyles = 2;
+        public int mossStyle;
 
         public float[] materialMoss = (float[])MaterialRule.DefaultMoss.Clone();
         public float[] materialGrime = (float[])MaterialRule.DefaultGrime.Clone();
@@ -35,6 +44,10 @@ namespace Weathering.Core
         public bool placeSpace = true;
         public bool placeUnderground = true;
         public bool playerOwned = true;
+        public bool freshStart;
+
+        public bool looseChunks;
+        public bool looseBones;
 
         public float cap = 1f;
         public float settlementDaysMin = 30f;

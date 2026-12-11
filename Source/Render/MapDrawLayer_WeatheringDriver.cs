@@ -34,6 +34,7 @@ namespace Weathering.Render
         internal readonly PrintCapture Capture = new PrintCapture();
 
         internal readonly RealtimeOverlay Realtime = new RealtimeOverlay();
+        internal readonly BonesOverlay Bones = new BonesOverlay();
 
         private readonly Queue<IntVec3> rebake = new Queue<IntVec3>();
         private readonly HashSet<int> queued = new HashSet<int>();
@@ -109,6 +110,19 @@ namespace Weathering.Render
             catch (Exception e)
             {
                 Log.ErrorOnce("[Weathering] Drawing the weathering of doors and real-time things failed: " + e, 0x57580003);
+            }
+            if (Tuning.Current.looseBones || Bones.Active)
+            {
+                Meter.Begin(Meter.Draw);
+                try
+                {
+                    Bones.Draw(this, Map);
+                }
+                catch (Exception e)
+                {
+                    Log.ErrorOnce("[Weathering] Drawing the weathering of corpses failed: " + e, 0x57580009);
+                }
+                Meter.End(Meter.Draw);
             }
             int frame = Time.frameCount;
             if (meteredFrame != frame)
@@ -239,7 +253,9 @@ namespace Weathering.Render
                 Meter.Begin(Meter.Cache);
                 try
                 {
-                    OverlayMaterials.Fresh();
+                    float wetness, warmth, dryness;
+                    WeatheringModel.ClimateOf(facts ?? Now().facts, out wetness, out warmth, out dryness);
+                    OverlayMaterials.Fresh(wetness, warmth, dryness);
                     MapCache.Pump();
                 }
                 finally
@@ -314,8 +330,12 @@ namespace Weathering.Render
                 else
                 {
                     Section section = map.mapDrawer.SectionAt(cell);
-                    SectionLayer layer = section != null ? section.GetLayer(typeof(SectionLayer_Weathering)) : null;
-                    if (layer != null) section.RegenerateSingleLayer(layer);
+                    var layer = (section != null ? section.GetLayer(typeof(SectionLayer_Weathering)) : null) as SectionLayer_Weathering;
+                    if (layer != null)
+                    {
+                        layer.owed = true;
+                        section.RegenerateSingleLayer(layer);
+                    }
                 }
             }
         }
