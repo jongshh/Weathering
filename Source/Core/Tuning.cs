@@ -40,6 +40,9 @@ namespace Weathering.Core
 
         public bool floorSeams;
 
+        public bool floorOwned = true;
+        public bool floorOthers = true;
+
         public bool wallBands;
 
         public float[] materialMoss = (float[])MaterialRule.DefaultMoss.Clone();

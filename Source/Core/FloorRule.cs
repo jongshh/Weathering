@@ -6,6 +6,11 @@ namespace Weathering.Core
 
         internal const float SeamIvyShare = 0.25f;
 
+        internal static bool Lends(Owner wall, bool owned, bool others)
+        {
+            return wall == Owner.Player ? owned : others;
+        }
+
         internal static byte SeamIvy(byte ivy)
         {
             return (byte)(ivy * SeamIvyShare + 0.5f);

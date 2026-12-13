@@ -119,7 +119,8 @@ namespace Weathering.Host
             box = Begin(list, 10, "WX_SectionLook");
             s.dustStyle = Choice(box, "WX_DustStyle", s.dustStyle, DustStyleKeys);
             s.markStyle = Choice(box, "WX_MarkStyle", s.markStyle, MarkStyleKeys);
-            Check(box, "WX_FloorSeams", ref s.floorSeams);
+            Check(box, "WX_FloorOwned", ref s.floorOwned);
+            Check(box, "WX_FloorOthers", ref s.floorOthers);
             s.hideFarZoom = Slider(box, "WX_HideFar", s.hideFarZoom, WeatheringSettings.HideFarLeast, WeatheringSettings.HideFarNever, 3f,
                 s.hideFarZoom >= WeatheringSettings.HideFarNever ? "WX_HideFarNever".Translate() : "WX_HideFarFrom".Translate(s.hideFarZoom.ToString("0")));
             End(list, box, 10);

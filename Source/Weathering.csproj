@@ -9,7 +9,7 @@
     <RootNamespace>Weathering</RootNamespace>
     <Version>1.0.4</Version>
     <AssemblyVersion>1.0.0.0</AssemblyVersion>
-    <InformationalVersion>1.0.4</InformationalVersion>
+    <InformationalVersion>1.0.4hf</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Deterministic>true</Deterministic>
     <DebugType>none</DebugType>

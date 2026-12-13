@@ -15,6 +15,7 @@ namespace Weathering.Render
         internal int quads;
         internal int looseQuads;
         internal int partQuads;
+        internal static bool LendAll;
         internal int floorQuads;
         internal int seamQuads;
         internal int plainQuads;
@@ -473,6 +474,7 @@ namespace Weathering.Render
                     if (amounts.ivy < ivied) ivied = amounts.ivy;
                     int floorSides = (sides >> 4) & (sides & 15) & ~covered;
                     if (floorSides == 0 || floorMaterial == null) continue;
+                    if (!LendAll && !FloorRule.Lends(Weatherable.OwnerOf(building), Tuning.Current.floorOwned, Tuning.Current.floorOthers)) continue;
                     if (floorStamps == null) floorStamps = GetSubMesh(floorMaterial);
                     int printed = StampPrinter.PrintSkirt(floorStamps, building, amounts, floorSides);
                     quads += printed;
@@ -533,7 +535,9 @@ namespace Weathering.Render
 
             lap = Meter.Lap(Meter.PartWalls, lap);
             bool stamping = floorMaterial != null;
-            if (anyWalls && stamping) FloorRule.Nearest(gridSource, width, height, gridNearest, gridDistance, gridQueue);
+            bool lendOwned = LendAll || Tuning.Current.floorOwned, lendOthers = LendAll || Tuning.Current.floorOthers;
+            bool lendEvery = lendOwned && lendOthers;
+            if (anyWalls && stamping && (lendOwned || lendOthers)) FloorRule.Nearest(gridSource, width, height, gridNearest, gridDistance, gridQueue);
             else anyWalls = false;
             RoofGrid roofs = map.roofGrid;
             TerrainGrid terrains = map.terrainGrid;
@@ -547,6 +551,7 @@ namespace Weathering.Render
                 int w = anyWalls ? gridNearest[index] : -1;
                 int distance = anyWalls ? gridDistance[index] : -1;
                 bool nearWall = w >= 0 && distance >= 1;
+                if (nearWall && !lendEvery) nearWall = FloorRule.Lends(Weatherable.OwnerOf(walls[w]), lendOwned, lendOthers);
                 TerrainDef terrain = terrains.TerrainAt(cell);
                 bool outTop = leftOut != null && terrain != null && leftOut(terrain);
                 bool bridge = terrain != null && terrain.bridge && !outTop;

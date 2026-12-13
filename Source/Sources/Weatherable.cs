@@ -210,6 +210,7 @@ namespace Weathering.Sources
             if (sides == 0) return 0;
             Map map = building.Map;
             if (map == null) return 0;
+            Func<TerrainDef, bool> leftOut = FloorFacts.LeftOut;
             int floors = 0;
             IntVec3 cell = building.Position;
             for (int i = 0; i < 4; i++)
@@ -218,7 +219,7 @@ namespace Weathering.Sources
                 IntVec3 outside = cell + GenAdj.CardinalDirections[i];
                 if (!outside.InBounds(map) || map.fogGrid.IsFogged(outside)) continue;
                 TerrainDef terrain = map.terrainGrid.TerrainAt(outside);
-                if (terrain != null && terrain.IsFloor) floors |= 1 << i;
+                if (terrain != null && terrain.IsFloor && (leftOut == null || !leftOut(terrain))) floors |= 1 << i;
             }
             return floors;
         }
