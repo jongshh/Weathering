@@ -35,7 +35,9 @@ namespace Weathering.Core
         {
             if (spawnTick > generationTick + window) return false;
             if (spawnTick <= generationTick && (generatedUpTo < 0 || id <= generatedUpTo)) return true;
-            return !players;
+            if (players) return false;
+            if (spawnTick > generationTick && generatedUpTo >= 0 && id <= generatedUpTo) return false;
+            return true;
         }
     }
 }

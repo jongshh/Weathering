@@ -29,7 +29,11 @@ namespace Weathering.Core
 
         public static byte[] FlipRows(byte[] rgba, int width, int height)
         {
-            var result = new byte[rgba.Length];
+            return FlipRows(rgba, width, height, new byte[rgba.Length]);
+        }
+
+        public static byte[] FlipRows(byte[] rgba, int width, int height, byte[] result)
+        {
             int stride = width * 4;
             for (int y = 0; y < height; y++)
                 Buffer.BlockCopy(rgba, y * stride, result, (height - 1 - y) * stride, stride);

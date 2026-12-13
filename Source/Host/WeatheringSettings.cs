@@ -20,7 +20,11 @@ namespace Weathering.Host
         public float sootStrength = 1f;
         public float dustStrength = 1f;
         public int dustStyle;
+        public int markStyle = 1;
+        public bool softMarks = true;
         public int mossStyle = 1;
+        public bool floorSeams = true;
+        public bool wallBands = true;
         public bool ivy = true;
         public float ivyStrength = IvyStrengthDefault;
         internal const float IvyStrengthDefault = 1.5f;
@@ -28,10 +32,12 @@ namespace Weathering.Host
         public int updateDays = 15;
         public float cap = 1f;
         public bool placeOutdoor = true, placeIndoor = true, placeSpace = true, placeUnderground = true;
+        public float outdoorSpeed = 1f, indoorSpeed = 1f;
         public bool playerOwned = true;
         public bool freshStart;
         public bool looseChunks;
         public bool looseBones;
+        public bool useUpkeep;
         public bool restoreOrder = true;
         public float hideFarZoom = HideFarDefault;
         internal const float HideFarDefault = 36f, HideFarLeast = 12f, HideFarNever = 123f;
@@ -62,9 +68,13 @@ namespace Weathering.Host
         public List<string> excluded = new List<string>();
         public List<string> included = new List<string>();
         public List<string> outlineOnly = new List<string>();
+        public List<string> excludedFloors = new List<string>();
 
         public override void ExposeData()
         {
+            Scribe_Collections.Look(ref excludedFloors, "excludedFloorDefs", LookMode.Value);
+            if (excludedFloors == null) excludedFloors = new List<string>();
+            if (Scribe.mode == LoadSaveMode.LoadingVars) excludedFloors.RemoveAll(name => string.IsNullOrEmpty(name));
             Scribe_Collections.Look(ref excluded, "excludedDefs", LookMode.Value);
             if (excluded == null) excluded = new List<string>();
             if (Scribe.mode == LoadSaveMode.LoadingVars) excluded.RemoveAll(name => string.IsNullOrEmpty(name));
@@ -86,13 +96,19 @@ namespace Weathering.Host
             Scribe_Values.Look(ref sootStrength, "sootStrength", 1f);
             Scribe_Values.Look(ref dustStrength, "dustStrength", 1f);
             Scribe_Values.Look(ref dustStyle, "dustStyle", 0);
+            Scribe_Values.Look(ref markStyle, "markStyle", 1);
+            Scribe_Values.Look(ref softMarks, "softMarks", true);
             Scribe_Values.Look(ref ivy, "ivy", true);
             Scribe_Values.Look(ref mossStyle, "mossStyle", 1);
+            Scribe_Values.Look(ref floorSeams, "floorSeams", true);
+            Scribe_Values.Look(ref wallBands, "wallBands", true);
             Scribe_Values.Look(ref ivyStrength, "ivyStrength", IvyStrengthDefault);
             Scribe_Values.Look(ref daysToFull, "daysToFull", DaysToFullDefault);
             Scribe_Values.Look(ref updateDays, "updateDays", 15);
             Scribe_Values.Look(ref cap, "cap", 1f);
             Scribe_Values.Look(ref placeOutdoor, "placeOutdoor", true);
+            Scribe_Values.Look(ref outdoorSpeed, "outdoorSpeed", 1f);
+            Scribe_Values.Look(ref indoorSpeed, "indoorSpeed", 1f);
             Scribe_Values.Look(ref placeIndoor, "placeIndoor", true);
             Scribe_Values.Look(ref placeSpace, "placeSpace", true);
             Scribe_Values.Look(ref placeUnderground, "placeUnderground", true);
@@ -100,6 +116,7 @@ namespace Weathering.Host
             Scribe_Values.Look(ref freshStart, "freshStart", false);
             Scribe_Values.Look(ref looseChunks, "looseChunks", false);
             Scribe_Values.Look(ref looseBones, "looseBones", false);
+            Scribe_Values.Look(ref useUpkeep, "useUpkeep", false);
             Scribe_Values.Look(ref restoreOrder, "restoreOrder", true);
             Scribe_Values.Look(ref hideFarZoom, "hideFarZoom", HideFarDefault);
             Scribe_Values.Look(ref restoreGizmo, "restoreGizmo", true);
@@ -150,13 +167,19 @@ namespace Weathering.Host
             sootStrength = fresh.sootStrength;
             dustStrength = fresh.dustStrength;
             dustStyle = fresh.dustStyle;
+            markStyle = fresh.markStyle;
+            softMarks = fresh.softMarks;
             ivy = fresh.ivy;
             mossStyle = fresh.mossStyle;
+            floorSeams = fresh.floorSeams;
+            wallBands = fresh.wallBands;
             ivyStrength = fresh.ivyStrength;
             daysToFull = fresh.daysToFull;
             updateDays = fresh.updateDays;
             cap = fresh.cap;
             placeOutdoor = fresh.placeOutdoor;
+            outdoorSpeed = fresh.outdoorSpeed;
+            indoorSpeed = fresh.indoorSpeed;
             placeIndoor = fresh.placeIndoor;
             placeSpace = fresh.placeSpace;
             placeUnderground = fresh.placeUnderground;
@@ -164,6 +187,7 @@ namespace Weathering.Host
             freshStart = fresh.freshStart;
             looseChunks = fresh.looseChunks;
             looseBones = fresh.looseBones;
+            useUpkeep = fresh.useUpkeep;
             restoreOrder = fresh.restoreOrder;
             hideFarZoom = fresh.hideFarZoom;
             restoreGizmo = fresh.restoreGizmo;
@@ -229,13 +253,19 @@ namespace Weathering.Host
                 sootStrength = Mathf.Clamp(sootStrength, 0f, 2f),
                 dustStrength = Mathf.Clamp(dustStrength, 0f, 2f),
                 dustStyle = dustStyle >= 0 && dustStyle < Tuning.DustStyles ? dustStyle : 0,
+                markStyle = markStyle >= 0 && markStyle < Tuning.MarkStyles ? markStyle : 1,
+                softStyle = softMarks ? 1 : 0,
                 ivy = ivy,
                 mossStyle = mossStyle >= 0 && mossStyle < Tuning.MossStyles ? mossStyle : 1,
+                floorSeams = floorSeams,
+                wallBands = wallBands,
                 ivyStrength = Mathf.Clamp(ivyStrength, 0f, 2f),
                 daysToFull = Mathf.Clamp(daysToFull, 30f, 600f),
                 updateDays = Mathf.Clamp(updateDays, 1, 120),
                 cap = Mathf.Clamp01(cap),
                 placeSky = placeOutdoor,
+                outdoorSpeed = Mathf.Clamp(outdoorSpeed, 0f, Tuning.SpeedMost),
+                indoorSpeed = Mathf.Clamp(indoorSpeed, 0f, Tuning.SpeedMost),
                 placeIndoor = placeIndoor,
                 placeSpace = placeSpace,
                 placeUnderground = placeUnderground,
@@ -257,7 +287,7 @@ namespace Weathering.Host
             return enabled + "|" + moss + "|" + stain + "|" + rust + "|" + soot + "|" + mossStrength + "|" + stainStrength + "|" + rustStrength + "|" + sootStrength + "|" + dust + "|" + dustStrength
                 + "|" + daysToFull + "|" + updateDays + "|" + cap + "|" + placeOutdoor + placeIndoor + placeSpace + placeUnderground + playerOwned + looseChunks + looseBones + freshStart + "|" + settlementDaysMin + "|" + settlementDaysMax
                 + "|" + string.Join(",", markDensity) + "|" + string.Join(",", markVivid)
-                + "|" + string.Join(",", materialMoss) + "|" + string.Join(",", materialGrime) + "|" + string.Join(",", materialDust) + "|" + materialRust + "|" + dustStyle + "|" + ivy + "|" + ivyStrength + "|" + mossStyle;
+                + "|" + string.Join(",", materialMoss) + "|" + string.Join(",", materialGrime) + "|" + string.Join(",", materialDust) + "|" + materialRust + "|" + dustStyle + "|" + ivy + "|" + ivyStrength + "|" + mossStyle + "|" + floorSeams + "|" + wallBands + "|" + markStyle + "|" + softMarks + "|" + outdoorSpeed + "|" + indoorSpeed;
         }
     }
 }

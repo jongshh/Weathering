@@ -64,18 +64,47 @@ namespace Weathering.Effects
             loosened.Clear();
         }
 
-        private static readonly Dictionary<int, int> seenEpoch = new Dictionary<int, int>();
+        private struct Seen
+        {
+            public int epoch, version;
+            public float beauty, clean;
+        }
+
+        private static readonly Dictionary<int, Seen> seenBy = new Dictionary<int, Seen>();
 
         internal static void Frame(Map map)
         {
             if (!EffectTuning.Rooms || Hung.Count == 0 || map == null) return;
-            int epoch = AmountTable.EpochNow();
-            int seen;
-            if (seenEpoch.TryGetValue(map.uniqueID, out seen) && seen == epoch) return;
-            bool first = !seenEpoch.ContainsKey(map.uniqueID);
-            seenEpoch[map.uniqueID] = epoch;
-            if (first) return;
+            var now = new Seen { epoch = AmountTable.EpochNow(), version = Tuning.Version, beauty = EffectTuning.beautyStrength, clean = EffectTuning.cleanStrength };
+            Seen seen;
+            bool known = seenBy.TryGetValue(map.uniqueID, out seen);
+            if (known && seen.epoch == now.epoch && seen.version == now.version && seen.beauty == now.beauty && seen.clean == now.clean) return;
+            seenBy[map.uniqueID] = now;
+            if (!known) return;
             Recount(map);
+        }
+
+        internal static void Restored(Building building)
+        {
+            if (!EffectTuning.Rooms || Hung.Count == 0 || building == null) return;
+            Map map = building.Map;
+            if (map == null) return;
+            try
+            {
+                CellRect around = building.OccupiedRect().ExpandedBy(1);
+                for (int z = around.minZ; z <= around.maxZ; z++)
+                    for (int x = around.minX; x <= around.maxX; x++)
+                    {
+                        var cell = new IntVec3(x, 0, z);
+                        if (!cell.InBounds(map)) continue;
+                        Room room = cell.GetRoom(map);
+                        if (room != null) room.Notify_BedTypeChanged();
+                    }
+            }
+            catch (Exception e)
+            {
+                Log.ErrorOnce("[Weathering] The rooms around a restored building could not be told to count their stats again: " + e, 0x57580511);
+            }
         }
 
         internal static void Recount(Map map)

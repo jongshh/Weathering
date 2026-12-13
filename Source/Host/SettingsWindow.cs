@@ -1,4 +1,5 @@
 using System;
+using RimWorld;
 using UnityEngine;
 using Verse;
 using Weathering.Core;
@@ -9,47 +10,100 @@ namespace Weathering.Host
     {
         private const float Widest = 820f, RowHeight = 30f, TitleHeight = 32f, Pad = 10f;
         private const float LabelWidth = 300f, ValueWidth = 170f;
-        private const int Groups = 10;
-
+        private const int Groups = 16;
+        private const float TabHeight = 32f;
+        internal const int TabGeneral = 0, TabWeathering = 1, TabRestore = 2, TabEffects = 3, TabAdvanced = 4, Tabs = 5;
+        private static readonly string[] TabKeys = { "WX_TabGeneral", "WX_TabWeathering", "WX_TabRestore", "WX_TabEffects", "WX_TabAdvanced" };
         private static readonly string[] KindKeys = { null, "WX_KindWood", "WX_KindStone", "WX_KindRustingMetal", "WX_KindMetal", "WX_KindFabric", "WX_KindLeather" };
         private static readonly string[] PlaceKeys = { "WX_PlaceOutdoor", "WX_PlaceIndoor", "WX_PlaceSpace", "WX_PlaceUnderground", "WX_PlacePlayer" };
         private static readonly string[] AutoKeys = { "WX_AutoOff", "WX_AutoHome", "WX_AutoZone" };
         private static readonly string[] DustStyleKeys = { "WX_DustStyleSoft", "WX_DustStyleGrainy" };
+        private static readonly string[] MarkStyleKeys = { "WX_MarkStyleA", "WX_MarkStyleB" };
 
-        private static Vector2 scroll;
-        private static float viewHeight = 900f;
+        private static int tab;
+        private static readonly Vector2[] scrolls = new Vector2[Tabs];
+        private static readonly float[] viewHeights = new float[Tabs];
+        private static System.Collections.Generic.List<TabRecord> tabRecords;
+        private static long diskBytes = -1;
+        private static float diskCountedAt = -100f;
         private static readonly float[] heights = new float[Groups];
+        private static int sliders;
+
+        internal static int SliderCount
+        {
+            get { return sliders; }
+        }
 
         internal static float ScrollY
         {
-            get { return scroll.y; }
-            set { scroll.y = Mathf.Max(0f, value); }
+            get { return scrolls[tab].y; }
+            set { scrolls[tab].y = Mathf.Max(0f, value); }
         }
 
         internal static float ViewHeight
         {
-            get { return viewHeight; }
+            get { return viewHeights[tab] > 0f ? viewHeights[tab] : 900f; }
+        }
+
+        private static float shownHeight;
+        internal static float ShownHeight
+        {
+            get { return shownHeight; }
+        }
+
+        internal static int Tab
+        {
+            get { return tab; }
+            set { tab = Mathf.Clamp(value, 0, Tabs - 1); }
         }
 
         internal static void Draw(Rect inRect, WeatheringSettings s)
         {
-            var view = new Rect(0f, 0f, inRect.width - 18f, viewHeight);
-            Widgets.BeginScrollView(inRect, ref scroll, view, true);
+            if (tabRecords == null)
+            {
+                tabRecords = new System.Collections.Generic.List<TabRecord>();
+                for (int i = 0; i < Tabs; i++)
+                {
+                    int which = i;
+                    tabRecords.Add(new TabRecord(TabKeys[i].Translate(), () => tab = which, () => tab == which));
+                }
+            }
+            var body = new Rect(inRect.x, inRect.y + TabHeight, inRect.width, inRect.height - TabHeight);
+            Widgets.DrawLineHorizontal(body.x, body.y, body.width);
+            TabDrawer.DrawTabs(body, tabRecords, 200f);
+            body.yMin += 8f;
+            shownHeight = body.height;
+
+            int shown = tab;
+            var view = new Rect(0f, 0f, body.width - 18f, ViewHeight);
+            sliders = 0;
+            Widgets.BeginScrollView(body, ref scrolls[shown], view, true);
             var list = new Listing_Standard { maxOneColumn = true };
             list.Begin(new Rect(0f, 0f, Mathf.Min(view.width, Widest), 100000f));
+            switch (shown)
+            {
+                case TabGeneral: General(list, s); break;
+                case TabWeathering: WeatheringTab(list, s); break;
+                case TabRestore: Restore(list, s); break;
+                case TabEffects: Effects(list, s); break;
+                default: Advanced(list, s); break;
+            }
+            viewHeights[shown] = list.CurHeight + 12f;
+            list.End();
+            Widgets.EndScrollView();
+        }
 
+        private static void General(Listing_Standard list, WeatheringSettings s)
+        {
             Listing_Standard box = Begin(list, 0, "WX_SectionGeneral");
             Check(box, "WX_Enabled", ref s.enabled);
             s.cap = Slider(box, "WX_Cap", s.cap, 0f, 1f, 0.05f, Percent(s.cap));
             s.daysToFull = Slider(box, "WX_DaysToFull", s.daysToFull, 30f, 600f, 15f, "WX_DaysYears".Translate(s.daysToFull.ToString("0"), (s.daysToFull / 60f).ToString("0.#")));
             int[] choices = Schedule.DayChoices;
-            int index = Math.Max(0, Array.IndexOf(choices, s.updateDays));
-            float picked = Slider(box, "WX_UpdateDays", index, 0f, choices.Length - 1, 1f, "WX_Days".Translate(choices[index].ToString()));
-            s.updateDays = choices[Mathf.Clamp(Mathf.RoundToInt(picked), 0, choices.Length - 1)];
-            s.hideFarZoom = Slider(box, "WX_HideFar", s.hideFarZoom, WeatheringSettings.HideFarLeast, WeatheringSettings.HideFarNever, 3f,
-                s.hideFarZoom >= WeatheringSettings.HideFarNever ? "WX_HideFarNever".Translate() : "WX_HideFarFrom".Translate(s.hideFarZoom.ToString("0")));
-            Places(box, s);
-            Check(box, "WX_FreshStart", ref s.freshStart);
+            int index = Math.Max(0, SliderRule.Nearest(choices, s.updateDays));
+            float picked = Slider(box, "WX_UpdateDays", index, 0f, choices.Length - 1, 1f, "WX_Days".Translate(s.updateDays.ToString()));
+            int chosen = Mathf.Clamp(Mathf.RoundToInt(picked), 0, choices.Length - 1);
+            if (chosen != index) s.updateDays = choices[chosen];
             End(list, box, 0);
 
             box = Begin(list, 1, "WX_SectionMarks");
@@ -60,8 +114,28 @@ namespace Weathering.Host
             s.rustStrength = Mark(box, markCell, "WX_Rust", ref s.rust, s.rustStrength, s, 2);
             s.sootStrength = Mark(box, markCell, "WX_Soot", ref s.soot, s.sootStrength, s, 3);
             s.dustStrength = Mark(box, markCell, "WX_Dust", ref s.dust, s.dustStrength, s, 4);
-            s.dustStyle = Choice(box, "WX_DustStyle", s.dustStyle, DustStyleKeys);
             End(list, box, 1);
+
+            box = Begin(list, 10, "WX_SectionLook");
+            s.dustStyle = Choice(box, "WX_DustStyle", s.dustStyle, DustStyleKeys);
+            s.markStyle = Choice(box, "WX_MarkStyle", s.markStyle, MarkStyleKeys);
+            Check(box, "WX_FloorSeams", ref s.floorSeams);
+            s.hideFarZoom = Slider(box, "WX_HideFar", s.hideFarZoom, WeatheringSettings.HideFarLeast, WeatheringSettings.HideFarNever, 3f,
+                s.hideFarZoom >= WeatheringSettings.HideFarNever ? "WX_HideFarNever".Translate() : "WX_HideFarFrom".Translate(s.hideFarZoom.ToString("0")));
+            End(list, box, 10);
+
+            Rect foot = list.GetRect(RowHeight + 4f);
+            if (Widgets.ButtonText(new Rect(foot.x, foot.y, 220f, RowHeight), "WX_Reset".Translate())) s.Reset();
+        }
+
+        private static void WeatheringTab(Listing_Standard list, WeatheringSettings s)
+        {
+            Listing_Standard box = Begin(list, 11, "WX_SectionPlaces");
+            Places(box, s);
+            s.outdoorSpeed = Slider(box, "WX_OutdoorSpeed", s.outdoorSpeed, 0f, Tuning.SpeedMost, 0.05f, Percent(s.outdoorSpeed));
+            s.indoorSpeed = Slider(box, "WX_IndoorSpeed", s.indoorSpeed, 0f, Tuning.SpeedMost, 0.05f, Percent(s.indoorSpeed));
+            Check(box, "WX_FreshStart", ref s.freshStart);
+            End(list, box, 11);
 
             box = Begin(list, 2, "WX_SectionMaterials");
             Materials(box, s);
@@ -73,14 +147,35 @@ namespace Weathering.Host
             s.settlementDaysMax = Mathf.Max(s.settlementDaysMin, oldest);
             End(list, box, 3);
 
-            box = Begin(list, 4, "WX_SectionOrders");
+            box = Begin(list, 7, "WX_SectionExclude");
+            box.Label("WX_ExcludeNote".Translate(), -1f, (string)null);
+            box.Gap(4f);
+            Rect open = box.GetRect(RowHeight);
+            TooltipHandler.TipRegion(open, "WX_ExcludeOpenTip".Translate());
+            if (Widgets.ButtonText(new Rect(open.x, open.y, 260f, RowHeight - 2f), "WX_ExcludeOpen".Translate()))
+            {
+                Find.WindowStack.TryRemove(typeof(ExcludeWindow), false);
+                Find.WindowStack.Add(new ExcludeWindow(s));
+            }
+            Text.Anchor = TextAnchor.MiddleLeft;
+            Widgets.Label(new Rect(open.x + 272f, open.y, open.width - 272f, open.height), "WX_ExcludeCount".Translate(((s.excluded != null ? s.excluded.Count : 0) + (s.excludedFloors != null ? s.excludedFloors.Count : 0) + ApiBridge.LeftOutByDefaultCount).ToString()));
+            Text.Anchor = TextAnchor.UpperLeft;
+            End(list, box, 7);
+        }
+
+        private static void Restore(Listing_Standard list, WeatheringSettings s)
+        {
+            Listing_Standard box = Begin(list, 4, "WX_SectionOrders");
             Check(box, "WX_RestoreOrder", ref s.restoreOrder);
             Check(box, "WX_RestoreGizmo", ref s.restoreGizmo);
             s.autoRestore = Choice(box, "WX_AutoRestore", s.autoRestore, AutoKeys);
             s.autoThreshold = Slider(box, "WX_AutoThreshold", Mathf.Clamp(s.autoThreshold, AutoRule.Least, AutoRule.Most), AutoRule.Least, AutoRule.Most, 0.05f, Percent(s.autoThreshold));
             End(list, box, 4);
+        }
 
-            box = Begin(list, 5, "WX_SectionEffects");
+        private static void Effects(Listing_Standard list, WeatheringSettings s)
+        {
+            Listing_Standard box = Begin(list, 5, "WX_SectionEffects");
             box.Label("WX_EffectsNote".Translate(), -1f, (string)null);
             box.Gap(4f);
             Check(box, "WX_EffectBench", ref s.effectBench);
@@ -100,37 +195,119 @@ namespace Weathering.Host
             s.effectDoorStrength = Slider(box, "WX_EffectStrength", s.effectDoorStrength, 0f, 2f, 0.1f, Percent(s.effectDoorStrength));
             End(list, box, 6);
 
-            box = Begin(list, 7, "WX_SectionExclude");
-            box.Label("WX_ExcludeNote".Translate(), -1f, (string)null);
+            box = Begin(list, 15, "WX_SectionExperimentalPlay");
+            box.Label("WX_ExperimentalPlayNote".Translate(), -1f, (string)null);
             box.Gap(4f);
-            Rect open = box.GetRect(RowHeight);
-            TooltipHandler.TipRegion(open, "WX_ExcludeOpenTip".Translate());
-            if (Widgets.ButtonText(new Rect(open.x, open.y, 260f, RowHeight - 2f), "WX_ExcludeOpen".Translate()))
-            {
-                Find.WindowStack.TryRemove(typeof(ExcludeWindow), false);
-                Find.WindowStack.Add(new ExcludeWindow(s));
-            }
-            Text.Anchor = TextAnchor.MiddleLeft;
-            Widgets.Label(new Rect(open.x + 272f, open.y, open.width - 272f, open.height), "WX_ExcludeCount".Translate(((s.excluded != null ? s.excluded.Count : 0) + ApiBridge.LeftOutByDefaultCount).ToString()));
-            Text.Anchor = TextAnchor.UpperLeft;
-            End(list, box, 7);
+            Check(box, "WX_UseUpkeep", ref s.useUpkeep);
+            End(list, box, 15);
 
-            box = Begin(list, 9, "WX_SectionExperimental");
+            box = Begin(list, 8, "WX_SectionMods");
+            Check(box, "WX_RimTalk", ref s.rimTalkContext);
+            End(list, box, 8);
+        }
+
+        private static void Advanced(Listing_Standard list, WeatheringSettings s)
+        {
+            Listing_Standard box = Begin(list, 9, "WX_SectionExperimental");
             box.Label("WX_ExperimentalNote".Translate(), -1f, (string)null);
             box.Gap(4f);
             Check(box, "WX_LooseChunks", ref s.looseChunks);
             Check(box, "WX_LooseBones", ref s.looseBones);
             End(list, box, 9);
 
-            box = Begin(list, 8, "WX_SectionMods");
-            Check(box, "WX_RimTalk", ref s.rimTalkContext);
-            End(list, box, 8);
+            string info = DebugInfo();
+            box = Begin(list, 13, "WX_SectionDebugTools");
+            box.Label("WX_DebugToolsNote".Translate(), -1f, (string)null);
+            box.Gap(4f);
+            Rect row = box.GetRect(RowHeight);
+            var at = new Rect(row.x, row.y, 240f, RowHeight - 2f);
+            TooltipHandler.TipRegion(at, "WX_DebugRedrawTip".Translate());
+            if (Widgets.ButtonText(at, "WX_DebugRedraw".Translate())) Tuning.Set(Tuning.Current);
+            at.x += 252f;
+            TooltipHandler.TipRegion(at, "WX_DebugClearCacheTip".Translate());
+            if (Widgets.ButtonText(at, "WX_DebugClearCache".Translate()))
+            {
+                WeatheringMod.ClearCache();
+                Tuning.Set(Tuning.Current);
+                diskCountedAt = -100f;
+            }
+            at.x += 252f;
+            TooltipHandler.TipRegion(at, "WX_DebugCopyTip".Translate());
+            if (Widgets.ButtonText(at, "WX_DebugCopy".Translate())) GUIUtility.systemCopyBuffer = info;
+            box.GapLine(10f);
+            bool playing = CanResetMap();
+            box.Label((playing ? "WX_ResetMapNote" : "WX_ResetMapNoMap").Translate(), -1f, (string)null);
+            box.Gap(4f);
+            row = box.GetRect(RowHeight);
+            Text.Anchor = TextAnchor.MiddleLeft;
+            Widgets.Label(new Rect(row.x, row.y, 236f, row.height), "WX_ResetMap".Translate());
+            Text.Anchor = TextAnchor.UpperLeft;
+            at = new Rect(row.x + 252f, row.y, 240f, RowHeight - 2f);
+            TooltipHandler.TipRegion(at, "WX_ResetMapOwnedTip".Translate());
+            if (Widgets.ButtonText(at, "WX_ResetMapOwned".Translate(), true, true, playing)) AskResetMap(true);
+            at.x += 252f;
+            TooltipHandler.TipRegion(at, "WX_ResetMapAllTip".Translate());
+            if (Widgets.ButtonText(at, "WX_ResetMapAll".Translate(), true, true, playing)) AskResetMap(false);
+            End(list, box, 13);
 
-            Rect foot = list.GetRect(RowHeight + 4f);
-            if (Widgets.ButtonText(new Rect(foot.x, foot.y, 220f, RowHeight), "WX_Reset".Translate())) s.Reset();
-            viewHeight = list.CurHeight + 12f;
-            list.End();
-            Widgets.EndScrollView();
+            box = Begin(list, 12, "WX_SectionDebugInfo");
+            box.Label(new TaggedString(info), -1f, (string)null);
+            End(list, box, 12);
+
+            box = Begin(list, 14, "WX_SectionTrials");
+            box.Label("WX_TrialsNote".Translate(), -1f, (string)null);
+            box.Gap(4f);
+            Check(box, "WX_SoftMarks", ref s.softMarks);
+            End(list, box, 14);
+        }
+
+        internal static bool CanResetMap()
+        {
+            return Current.ProgramState == ProgramState.Playing && Find.CurrentMap != null
+                && global::Weathering.Upkeep.MapComponent_WeatheringUpkeep.For(Find.CurrentMap) != null;
+        }
+
+        internal static void AskResetMap(bool ownedOnly)
+        {
+            if (!CanResetMap()) return;
+            Map map = Find.CurrentMap;
+            Find.WindowStack.Add(Dialog_MessageBox.CreateConfirmation((ownedOnly ? "WX_ResetMapConfirmOwned" : "WX_ResetMapConfirmAll").Translate(), () => ResetMap(map, ownedOnly), true));
+        }
+
+        private static void ResetMap(Map map, bool ownedOnly)
+        {
+            try
+            {
+                global::Weathering.Upkeep.MapComponent_WeatheringUpkeep record = map != null ? global::Weathering.Upkeep.MapComponent_WeatheringUpkeep.For(map) : null;
+                if (record == null) return;
+                int count = record.ResetAll(ownedOnly);
+                Messages.Message("WX_ResetMapDone".Translate(count.ToString()), MessageTypeDefOf.TaskCompletion, false);
+            }
+            catch (Exception e)
+            {
+                Log.Error("[Weathering] Resetting the weathering of the map failed: " + e);
+            }
+        }
+
+        private static string DebugInfo()
+        {
+            float now = Time.realtimeSinceStartup;
+            if (diskBytes < 0 || now - diskCountedAt > 2f)
+            {
+                diskBytes = global::Weathering.Render.MapCache.DiskBytes();
+                diskCountedAt = now;
+            }
+            WeatheringMod mod = LoadedModManager.GetMod<WeatheringMod>();
+            string version = mod != null && mod.Content != null && mod.Content.ModMetaData != null ? mod.Content.ModMetaData.ModVersion : null;
+            if (string.IsNullOrEmpty(version)) version = "?";
+            bool shader = global::Weathering.Render.OverlayMaterials.OutlineShader != null;
+            int ready = global::Weathering.Render.MapCache.CountOutline(global::Weathering.Render.MapCache.State.Ready);
+            int busy = global::Weathering.Render.MapCache.CountOutline(global::Weathering.Render.MapCache.State.Queued) + global::Weathering.Render.MapCache.CountOutline(global::Weathering.Render.MapCache.State.Working);
+            int failed = global::Weathering.Render.MapCache.CountOutline(global::Weathering.Render.MapCache.State.Failed);
+            return "WX_DebugVersion".Translate(version) + "\n"
+                + "WX_DebugShader".Translate((shader ? "WX_DebugOk" : "WX_DebugMissing").Translate()) + "\n"
+                + "WX_DebugMaps".Translate(ready.ToString(), busy.ToString(), failed.ToString()) + "\n"
+                + "WX_DebugCache".Translate((diskBytes / 1048576f).ToString("0.0"));
         }
 
         private static Listing_Standard Begin(Listing_Standard outer, int group, string titleKey)
@@ -213,8 +390,16 @@ namespace Weathering.Host
             return even >= 0f ? x + even : at.xMax + gap;
         }
 
+        internal static string PressChoiceKey;
+        internal static int PressChoiceValue;
+
         private static int Choice(Listing_Standard list, string key, int value, string[] keys)
         {
+            if (PressChoiceKey == key)
+            {
+                PressChoiceKey = null;
+                if (PressChoiceValue >= 0 && PressChoiceValue < keys.Length) value = PressChoiceValue;
+            }
             Rect row = list.GetRect(RowHeight);
             Widgets.DrawHighlightIfMouseover(row);
             var name = new Rect(row.x, row.y, LabelWidth, row.height);
@@ -267,9 +452,9 @@ namespace Weathering.Host
             var cells = new Rect(row.x + MarkNameWidth, row.y, row.width - MarkNameWidth, row.height);
             Color before = GUI.color;
             if (!on) GUI.color = new Color(1f, 1f, 1f, 0.35f);
-            float picked = Cell(cells, 0, cell, strength, 2f);
-            float density = Cell(cells, 1, cell, s.markDensity[mark], ColourRule.Most);
-            float vivid = Cell(cells, 2, cell, s.markVivid[mark], ColourRule.Most);
+            float picked = Cell(cells, 0, cell, strength, 2f, on);
+            float density = Cell(cells, 1, cell, s.markDensity[mark], ColourRule.Most, on);
+            float vivid = Cell(cells, 2, cell, s.markVivid[mark], ColourRule.Most, on);
             GUI.color = before;
             if (!on) return strength;
             s.markDensity[mark] = density;
@@ -281,7 +466,7 @@ namespace Weathering.Host
         {
             float valueWidth = Mathf.Min(ValueWidth, area.width * 0.4f);
             var slider = new Rect(area.x, area.y + (area.height - 18f) / 2f, area.width - valueWidth - 8f, 18f);
-            float picked = Widgets.HorizontalSlider(slider, value, min, max, true, null, null, null, step);
+            float picked = Sliders.Draw(slider, ++sliders, value, min, max, step);
             Text.Anchor = TextAnchor.MiddleRight;
             Widgets.Label(new Rect(area.xMax - valueWidth, area.y, valueWidth, area.height), shown);
             Text.Anchor = TextAnchor.UpperLeft;
@@ -335,11 +520,11 @@ namespace Weathering.Host
             if (Widgets.ButtonText(new Rect(foot.x, foot.y, 260f, RowHeight - 2f), "WX_MaterialsReset".Translate())) s.ResetMaterials();
         }
 
-        private static float Cell(Rect cells, int column, float width, float value, float most = MaterialRule.Most)
+        private static float Cell(Rect cells, int column, float width, float value, float most = MaterialRule.Most, bool active = true)
         {
             var area = new Rect(cells.x + column * width + 8f, cells.y, width - 12f, cells.height);
             var slider = new Rect(area.x, area.y + (area.height - 18f) / 2f, area.width - 50f, 18f);
-            float picked = Widgets.HorizontalSlider(slider, value, 0f, most, true, null, null, null, 0.05f);
+            float picked = Sliders.Draw(slider, ++sliders, value, 0f, most, 0.05f, active);
             Text.Anchor = TextAnchor.MiddleRight;
             Widgets.Label(new Rect(area.xMax - 48f, area.y, 48f, area.height), Percent(picked));
             Text.Anchor = TextAnchor.UpperLeft;

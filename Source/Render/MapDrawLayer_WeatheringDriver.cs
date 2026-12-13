@@ -152,7 +152,7 @@ namespace Weathering.Render
             int epoch = Schedule.Epoch(ticks != null ? ticks.TicksGame : 0, period);
             if (facts == null || epoch != factsEpoch || period != factsPeriod)
             {
-                facts = MapFacts.Read(Map);
+                facts = MapFacts.Read(Map, Schedule.EpochTick(epoch, period), period);
                 factsEpoch = epoch;
                 factsPeriod = period;
             }
@@ -209,6 +209,13 @@ namespace Weathering.Render
                     PutOff(new IntVec3(x * Section.Size, 0, z * Section.Size));
         }
 
+        internal void RestoredAll()
+        {
+            Marked.Clear();
+            MarkedCells.Clear();
+            Realtime.Changed();
+        }
+
         internal void Invalidate(CellRect area)
         {
             Map map = Map;
@@ -253,9 +260,9 @@ namespace Weathering.Render
                 Meter.Begin(Meter.Cache);
                 try
                 {
-                    float wetness, warmth, dryness;
-                    WeatheringModel.ClimateOf(facts ?? Now().facts, out wetness, out warmth, out dryness);
-                    OverlayMaterials.Fresh(wetness, warmth, dryness);
+                    float wetness, warmth, dryness, chill;
+                    WeatheringModel.ClimateOf(facts ?? Now().facts, out wetness, out warmth, out dryness, out chill);
+                    OverlayMaterials.Fresh(wetness, warmth, dryness, chill);
                     MapCache.Pump();
                 }
                 finally

@@ -14,14 +14,6 @@ namespace Weathering.Core
 
         internal static void Write(string path, ulong key, MapImage image)
         {
-            byte[] packed;
-            using (var buffer = new MemoryStream())
-            {
-                using (var gzip = new GZipStream(buffer, CompressionLevel.Fastest, true))
-                    gzip.Write(image.Rgba, 0, image.Rgba.Length);
-                packed = buffer.ToArray();
-            }
-
             string temp = path + ".tmp";
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             using (var file = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
@@ -34,8 +26,16 @@ namespace Weathering.Core
                 writer.Write(image.Height);
                 writer.Write(key);
                 writer.Write(Crc32(image.Rgba));
-                writer.Write(packed.Length);
-                writer.Write(packed);
+                writer.Write(0);
+                writer.Flush();
+                long start = file.Position;
+                using (var gzip = new GZipStream(file, CompressionLevel.Fastest, true))
+                    gzip.Write(image.Rgba, 0, image.Rgba.Length);
+                long end = file.Position;
+                file.Position = start - 4;
+                writer.Write(checked((int)(end - start)));
+                writer.Flush();
+                file.Position = end;
             }
             if (File.Exists(path)) File.Delete(path);
             File.Move(temp, path);
@@ -68,11 +68,9 @@ namespace Weathering.Core
                     uint crc = reader.ReadUInt32();
                     int length = reader.ReadInt32();
                     if (length <= 0 || length != file.Length - file.Position) return false;
-                    byte[] packed = reader.ReadBytes(length);
-                    if (packed.Length != length) return false;
 
-                    var pixels = new byte[width * height * 4];
-                    using (var gzip = new GZipStream(new MemoryStream(packed), CompressionMode.Decompress))
+                    var pixels = Scratch.Bytes(width * height * 4);
+                    using (var gzip = new GZipStream(file, CompressionMode.Decompress, true))
                     {
                         int read = 0;
                         while (read < pixels.Length)

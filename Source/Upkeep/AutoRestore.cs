@@ -172,7 +172,7 @@ namespace Weathering.Upkeep
         internal static bool InRange(int mode, Area home, RestoreZone zone, Building building)
         {
             if (mode != Zone) return home != null && home[building.Position];
-            return OnZone(zone, building) || BesideZone(zone, building);
+            return OnZone(zone, building);
         }
 
         internal static bool Wanted(Map map, RestoreZone zone, AutoOrders orders, Thing thing)
@@ -185,7 +185,7 @@ namespace Weathering.Upkeep
             return InRange(mode, home, zone, building);
         }
 
-        internal static void Step(Map map, RestoreZone zone, AutoOrders orders, ref int cursor, int now)
+        internal static void Step(Map map, RestoreZone zone, AutoOrders orders, ref int cursor, int now, Predicate<Building> includes = null)
         {
             int mode = Mode;
             Func<Building, Amounts> amountOf = AmountOf;
@@ -222,6 +222,22 @@ namespace Weathering.Upkeep
                 }
             }
             orders.DropGivenUp(now);
+            if (includes != null && orders.Count > 0)
+            {
+                Meter.Begin(Meter.Auto);
+                try
+                {
+                    for (int i = orders.Count - 1; i >= 0; i--)
+                    {
+                        Building kept = orders.At(i);
+                        if (kept != null && (!kept.Spawned || !includes(kept))) orders.Remove(kept);
+                    }
+                }
+                finally
+                {
+                    Meter.End(Meter.Auto);
+                }
+            }
             int held = orders.Count;
             if (held > 0)
             {
@@ -252,6 +268,7 @@ namespace Weathering.Upkeep
                     if (building == null || !building.Spawned) continue;
                     IntVec3 at = building.Position;
                     if (!InRange(mode, home, zone, building) || orders.IsSetAside(building, now)) continue;
+                    if (includes != null && !includes(building)) continue;
                     bool due = AutoRule.Due(amountOf(building), threshold);
                     if (due && !orders.Has(building) && !at.Fogged(map) && !building.IsForbidden(player) && designations.DesignationOn(building, def) == null)
                     {

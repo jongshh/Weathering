@@ -12,21 +12,27 @@ namespace Weathering.Render
 
         private const float PlaneTilt = 0.01f;
 
-        private static float[] ivyTint;
+        private static float[] ivyTint, mossTint;
         private static int ivyVersion = -1;
-        private static float ivyWet = -1f, ivyWarm = -1f, ivyDry = -1f;
+        private static float ivyWet = -1f, ivyWarm = -1f, ivyDry = -1f, ivyChill = -1f;
 
-        internal static void Climate(float wetness, float warmth, float dryness)
+        internal static void Climate(float wetness, float warmth, float dryness, float chill)
         {
-            if (ivyTint != null && ivyVersion == Tuning.Version && wetness == ivyWet && warmth == ivyWarm && dryness == ivyDry) return;
+            if (ivyTint != null && ivyVersion == Tuning.Version && wetness == ivyWet && warmth == ivyWarm && dryness == ivyDry && chill == ivyChill) return;
             ivyVersion = Tuning.Version;
             ivyWet = wetness;
             ivyWarm = warmth;
             ivyDry = dryness;
-            ivyTint = ColourRule.Climate(Tuning.Current.stampIvyColor, wetness, warmth, dryness);
+            ivyChill = chill;
+            ivyTint = ColourRule.Cold(ColourRule.Climate(Tuning.Current.stampIvyColor, wetness, warmth, dryness), chill);
+            mossTint = ColourRule.Cold(Tuning.Current.stampMossColor, chill);
         }
 
+        internal static float[] MossTint { get { return mossTint ?? Tuning.Current.stampMossColor; } }
+        internal static float[] IvyTint { get { return ivyTint ?? Tuning.Current.stampIvyColor; } }
+
         private static Material material;
+        private static Material overMaterial;
         private static Material floorMaterial;
         private static bool resolved;
         private static readonly Stamp[] buffer = new Stamp[StampPlan.Max];
@@ -37,6 +43,17 @@ namespace Weathering.Render
             {
                 Resolve();
                 return material;
+            }
+        }
+
+        internal const int OverQueue = OverlayMaterials.PageQueue + 1;
+
+        internal static Material OverMaterial
+        {
+            get
+            {
+                Resolve();
+                return overMaterial;
             }
         }
 
@@ -62,6 +79,10 @@ namespace Weathering.Render
             material = new Material(ShaderDatabase.Transparent);
             material.name = "Weathering_Stamps";
             material.mainTexture = texture;
+            overMaterial = new Material(ShaderDatabase.Transparent);
+            overMaterial.name = "Weathering_StampsOver";
+            overMaterial.mainTexture = texture;
+            overMaterial.renderQueue = OverQueue;
 
             ShaderDef below = DefDatabase<ShaderDef>.GetNamedSilentFail(FloorShaderDefName);
             Shader floorShader = below != null ? below.Shader : null;
@@ -75,10 +96,14 @@ namespace Weathering.Render
             floorMaterial.mainTexture = texture;
         }
 
-        internal static int Print(LayerSubMesh target, Building building, Amounts amounts, int sides)
+        internal const int Marks = 1, Dust = 2, Ivy = 4, All = Marks | Dust | Ivy;
+
+        internal static int Print(LayerSubMesh target, Building building, Amounts amounts, int sides, int parts = All)
         {
             if (sides == 0) return 0;
-            int count = StampPlan.Build(sides, amounts.moss / 255f, amounts.grime / 255f, amounts.rust / 255f, amounts.dust / 255f, amounts.ivy / 255f, building.thingIDNumber, buffer);
+            bool marks = (parts & Marks) != 0;
+            int count = StampPlan.Build(sides, marks ? amounts.moss / 255f : 0f, marks ? amounts.grime / 255f : 0f, marks ? amounts.rust / 255f : 0f,
+                (parts & Dust) != 0 ? amounts.dust / 255f : 0f, (parts & Ivy) != 0 ? amounts.ivy / 255f : 0f, building.thingIDNumber, buffer);
             if (count == 0) return 0;
             float baseY = building.def.Altitude + OverlayMaterials.YOffset;
             Emit(target, building.Position, baseY, PlaneTilt, count, building.DrawColor);
@@ -122,9 +147,9 @@ namespace Weathering.Render
             return quads;
         }
 
-        internal static int PrintFloor(LayerSubMesh target, IntVec3 cell, Amounts amounts, int openSides)
+        internal static int PrintFloor(LayerSubMesh target, IntVec3 cell, Amounts amounts, int openSides, bool inside = true)
         {
-            int count = StampPlan.BuildFloor(amounts.moss / 255f, amounts.grime / 255f, amounts.dust / 255f, amounts.ivy / 255f, openSides, FloorRule.CellSeed(cell.x, cell.z), buffer);
+            int count = StampPlan.BuildFloor(amounts.moss / 255f, amounts.grime / 255f, amounts.dust / 255f, amounts.ivy / 255f, openSides, FloorRule.CellSeed(cell.x, cell.z), buffer, inside);
             if (count == 0) return 0;
             Emit(target, cell, AltitudeLayer.Floor.AltitudeFor(), 0f, count, Color.white);
             return count;
@@ -202,7 +227,7 @@ namespace Weathering.Render
             for (int i = 0; i < count; i++)
             {
                 Stamp stamp = buffer[i];
-                float[] tint = stamp.channel == Channel.Moss ? tuning.stampMossColor
+                float[] tint = stamp.channel == Channel.Moss ? (mossTint ?? tuning.stampMossColor)
                     : stamp.channel == Channel.Rust ? tuning.stampRustColor
                     : stamp.channel == Channel.Soot ? tuning.stampSootColor
                     : stamp.channel == Channel.Dust ? tuning.stampDustColor

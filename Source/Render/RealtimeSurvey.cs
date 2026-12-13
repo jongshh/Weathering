@@ -317,7 +317,7 @@ namespace Weathering.Render
 
         private static bool Same(Amounts a, Amounts b)
         {
-            return a.moss == b.moss && a.grime == b.grime && a.soot == b.soot && a.rust == b.rust && a.dust == b.dust;
+            return a.moss == b.moss && a.grime == b.grime && a.soot == b.soot && a.rust == b.rust && a.dust == b.dust && a.ivy == b.ivy;
         }
 
         private bool Refresh(Map map, MapDrawLayer_WeatheringDriver driver, MapDrawLayer_WeatheringDriver.Moment moment, List<RealtimeItem> items, int frame,
@@ -815,14 +815,14 @@ namespace Weathering.Render
             catch (Exception e)
             {
                 Log.ErrorOnce("[Weathering] Following the turning part of " + thing.def.defName + " failed. That part gets no weathering: " + e,
-                    0x575B0000 + thing.def.shortHash);
+                    0x575F0000 + thing.def.shortHash);
             }
         }
 
         private static long ForcedKey()
         {
             Amounts forced = WeatheringModel.Forced.Value;
-            return 1L + forced.moss + ((long)forced.grime << 8) + ((long)forced.soot << 16) + ((long)forced.rust << 24) + ((long)forced.dust << 32);
+            return 1L + forced.moss + ((long)forced.grime << 8) + ((long)forced.soot << 16) + ((long)forced.rust << 24) + ((long)forced.dust << 32) + ((long)forced.ivy << 40);
         }
 
         private static Shown Weigh(Map map, Building thing, Building_Door door, MapDrawLayer_WeatheringDriver driver, MapDrawLayer_WeatheringDriver.Moment moment, bool forced)

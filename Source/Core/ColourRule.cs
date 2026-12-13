@@ -38,6 +38,45 @@ namespace Weathering.Core
             return new[] { Unit(r), Unit(g), Unit(b), colour[3] };
         }
 
+        internal const float ColdHue = 170f / 360f, ColdTurn = 0.8f, ColdDull = 0.10f;
+
+        internal static float[] Cold(float[] colour, float chill)
+        {
+            float cold = Share(chill);
+            float r = colour[0], g = colour[1], b = colour[2];
+            float most = r > g ? (r > b ? r : b) : (g > b ? g : b);
+            float least = r < g ? (r < b ? r : b) : (g < b ? g : b);
+            float spread = most - least;
+            if (!(cold > 0f) || !(spread > 0.0001f)) return new[] { colour[0], colour[1], colour[2], colour[3] };
+            float hue;
+            if (most == r) hue = (g - b) / spread;
+            else if (most == g) hue = 2f + (b - r) / spread;
+            else hue = 4f + (r - g) / spread;
+            hue /= 6f;
+            if (hue < 0f) hue += 1f;
+            float turn = ColdHue - hue;
+            if (turn > 0.5f) turn -= 1f;
+            else if (turn < -0.5f) turn += 1f;
+            hue += turn * ColdTurn * cold;
+            hue -= (float)System.Math.Floor(hue);
+            float vivid = spread / most * (1f - ColdDull * cold);
+            float six = hue * 6f;
+            int part = (int)six;
+            if (part > 5) part = 5;
+            float within = six - part;
+            float low = most * (1f - vivid), falling = most * (1f - vivid * within), rising = most * (1f - vivid * (1f - within));
+            switch (part)
+            {
+                case 0: r = most; g = rising; b = low; break;
+                case 1: r = falling; g = most; b = low; break;
+                case 2: r = low; g = most; b = rising; break;
+                case 3: r = low; g = falling; b = most; break;
+                case 4: r = rising; g = low; b = most; break;
+                default: r = most; g = low; b = falling; break;
+            }
+            return new[] { Unit(r), Unit(g), Unit(b), colour[3] };
+        }
+
         private static float Share(float value)
         {
             if (!(value > 0f)) return 0f;

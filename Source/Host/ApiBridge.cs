@@ -49,10 +49,13 @@ namespace Weathering.Host
             Described.Planes = Planes;
             WeatheringApi.Active = map => Tuning.Current.enabled && MapDrawLayer_WeatheringDriver.For(map) != null;
             WeatheringApi.Amounts = AmountsFor;
+            WeatheringApi.Ivy = IvyFor;
             WeatheringApi.Dirty = Invalidate;
             WeatheringApi.Changed = Forget;
             WeatheringApi.RoomAmounts = AmountsIn;
             WeatheringApi.Surroundings = Describe;
+            WeatheringApi.AutoStep = global::Weathering.Upkeep.MapComponent_WeatheringUpkeep.StepFromOutside;
+            WeatheringApi.ZoneDraw = global::Weathering.Upkeep.MapComponent_WeatheringUpkeep.DrawZoneFromOutside;
         }
 
         private const int MostThings = 80;
@@ -343,6 +346,38 @@ namespace Weathering.Host
             }
         }
 
+        private static string[] floorNames = new string[0];
+        private static readonly HashSet<TerrainDef> floorsOut = new HashSet<TerrainDef>();
+        private static bool floorsKnown = true;
+
+        internal static int FloorsLeftOutCount { get { return floorNames.Length; } }
+
+        internal static void LeaveOutFloors(ICollection<string> names, bool weighAgain)
+        {
+            var next = new string[names != null ? names.Count : 0];
+            if (names != null) names.CopyTo(next, 0);
+            floorNames = next;
+            floorsOut.Clear();
+            floorsKnown = next.Length == 0;
+            FloorFacts.LeftOut = next.Length == 0 ? (Func<TerrainDef, bool>)null : FloorLeftOut;
+            if (weighAgain) Tuning.Set(Tuning.Current);
+        }
+
+        private static bool FloorLeftOut(TerrainDef def)
+        {
+            if (!floorsKnown)
+            {
+                floorsKnown = true;
+                floorsOut.Clear();
+                for (int i = 0; i < floorNames.Length; i++)
+                {
+                    TerrainDef named = string.IsNullOrEmpty(floorNames[i]) ? null : DefDatabase<TerrainDef>.GetNamedSilentFail(floorNames[i]);
+                    if (named != null) floorsOut.Add(named);
+                }
+            }
+            return floorsOut.Contains(def);
+        }
+
         private static string[] rimNames = new string[0];
         private static readonly HashSet<ThingDef> rimDefs = new HashSet<ThingDef>();
         private static bool rimKnown = true;
@@ -415,6 +450,7 @@ namespace Weathering.Host
             List<WeatheringApi.FactorEntry> factors = WeatheringApi.Factors;
             if (factors.Count == 0) return amounts;
             WeatheringAmounts given = ToPublic(amounts);
+            WeatheringAmounts before = given;
             for (int i = 0; i < factors.Count; i++)
             {
                 WeatheringApi.FactorEntry entry = factors[i];
@@ -429,7 +465,17 @@ namespace Weathering.Host
                     i--;
                 }
             }
-            return new Amounts(Amounts.FromUnit(given.moss), Amounts.FromUnit(given.grime), Amounts.FromUnit(given.soot), Amounts.FromUnit(given.rust), Amounts.FromUnit(given.dust));
+            return new Amounts(Amounts.FromUnit(given.moss), Amounts.FromUnit(given.grime), Amounts.FromUnit(given.soot), Amounts.FromUnit(given.rust), Amounts.FromUnit(given.dust),
+                IvyAfter(amounts.ivy, before, given));
+        }
+
+        private static byte IvyAfter(byte ivy, WeatheringAmounts before, WeatheringAmounts after)
+        {
+            if (ivy == 0) return 0;
+            if (before.moss > 0f) return Amounts.FromUnit(ivy / 255f * (after.moss / before.moss));
+            bool had = before.grime > 0f || before.soot > 0f || before.rust > 0f || before.dust > 0f;
+            bool has = after.moss > 0f || after.grime > 0f || after.soot > 0f || after.rust > 0f || after.dust > 0f;
+            return had && !has ? (byte)0 : ivy;
         }
 
         private static int KindOfStuff(ThingDef stuff)
@@ -479,41 +525,66 @@ namespace Weathering.Host
             };
         }
 
-        private static WeatheringAmounts AmountsFor(Thing thing)
+        private static bool Shown(Thing thing, out Building building, out MapDrawLayer_WeatheringDriver.Moment moment, out Amounts found)
         {
-            var building = thing as Building;
-            if (building == null || !building.Spawned || !Tuning.Current.enabled) return default(WeatheringAmounts);
+            building = thing as Building;
+            moment = default(MapDrawLayer_WeatheringDriver.Moment);
+            found = default(Amounts);
+            if (building == null || !building.Spawned || !Tuning.Current.enabled) return false;
             Map map = building.Map;
             MapDrawLayer_WeatheringDriver driver = MapDrawLayer_WeatheringDriver.For(map);
-            if (driver == null || Weatherable.KindOf(building.def) == Weatherable.Kind.None) return default(WeatheringAmounts);
+            if (driver == null || Weatherable.KindOf(building.def) == Weatherable.Kind.None) return false;
+            moment = driver.Now();
+            int id = building.thingIDNumber;
+            for (int p = 0; p < Places.Count; p++)
+            {
+                Amounts kept;
+                int sides;
+                if (!driver.Memory.TryPeek(Places.Key(id, (Place)p), out kept, out sides) || (sides & 15) == 0) continue;
+                found = WeatheringModel.Weathered(kept, moment.weather, (Place)p);
+                return true;
+            }
+            Place place;
+            if (!Weatherable.MostOpenPlace(building, out place)) return false;
+            found = WeatheringModel.Weathered(WeatheringModel.AmountsFor(building, place, moment.facts, moment.epochTick), moment.weather, place);
+            return true;
+        }
+
+        private static WeatheringAmounts AmountsFor(Thing thing)
+        {
+            Building building = null;
             try
             {
-                MapDrawLayer_WeatheringDriver.Moment moment = driver.Now();
-                int id = building.thingIDNumber;
-                Amounts found = default(Amounts);
-                bool seen = false;
-                for (int p = 0; p < Places.Count && !seen; p++)
-                {
-                    Amounts kept;
-                    int sides;
-                    if (!driver.Memory.TryPeek(Places.Key(id, (Place)p), out kept, out sides) || (sides & 15) == 0) continue;
-                    found = WeatheringModel.Weathered(kept, moment.weather, (Place)p);
-                    seen = true;
-                }
-                if (!seen)
-                {
-                    Place place = Weatherable.PlaceOf(map, building.Position);
-                    found = WeatheringModel.Weathered(WeatheringModel.AmountsFor(building, place, moment.facts, moment.epochTick), moment.weather, place);
-                }
+                MapDrawLayer_WeatheringDriver.Moment moment;
+                Amounts found;
+                if (!Shown(thing, out building, out moment, out found)) return default(WeatheringAmounts);
                 sootSources.Clear();
-                SootFacts.Collect(map, CellRect.CenteredOn(building.Position, Mathf.CeilToInt(SootRule.MaxDistance)), moment.facts, sootSources);
+                SootFacts.Collect(building.Map, CellRect.CenteredOn(building.Position, Mathf.CeilToInt(SootRule.MaxDistance)), moment.facts, sootSources);
                 found.soot = WeatheringModel.SootFor(building, building.Position, sootSources, moment.facts, moment.epochTick, false);
                 return ToPublic(found);
             }
             catch (Exception e)
             {
-                Log.ErrorOnce("[Weathering] Reading what " + building.def.defName + " shows for another mod failed: " + e, unchecked((int)0x57580361 ^ building.def.shortHash));
+                Log.ErrorOnce("[Weathering] Reading what " + (building != null ? building.def.defName : "a thing") + " shows for another mod failed: " + e,
+                    unchecked((int)0x57580361 ^ (building != null ? building.def.shortHash : 0)));
                 return default(WeatheringAmounts);
+            }
+        }
+
+        private static float IvyFor(Thing thing)
+        {
+            Building building = null;
+            try
+            {
+                MapDrawLayer_WeatheringDriver.Moment moment;
+                Amounts found;
+                return Shown(thing, out building, out moment, out found) ? found.ivy / 255f : 0f;
+            }
+            catch (Exception e)
+            {
+                Log.ErrorOnce("[Weathering] Reading the ivy " + (building != null ? building.def.defName : "a thing") + " shows for another mod failed: " + e,
+                    unchecked((int)0x57580364 ^ (building != null ? building.def.shortHash : 0)));
+                return 0f;
             }
         }
 

@@ -15,6 +15,7 @@ namespace Weathering.Render
 
         internal const int RealtimeQueue = 2905;
         internal const int PageQueue = 2901;
+        internal const int FloorQueue = 2399;
 
         private static ulong ownFlag;
         private static bool flagResolved;
@@ -53,13 +54,13 @@ namespace Weathering.Render
         private static void ApplyOutline(Material material)
         {
             Tuning t = Tuning.Current;
-            material.SetColor("_WeatheringMoss", Look(t.stampMossColor));
+            material.SetColor("_WeatheringMoss", Look(MossColour));
             material.SetColor("_WeatheringGrime", Look(t.stampGrimeColor));
             material.SetColor("_WeatheringRust", Look(t.stampRustColor));
             material.SetColor("_WeatheringSoot", Look(t.stampSootColor));
             material.SetColor("_WeatheringDust", Look(t.stampDustColor));
             material.SetColor("_WeatheringIvy", Look(IvyColour));
-            material.SetVector("_WeatheringStyle", new Vector4(t.mossStyle, 0f, 0f, t.dustStyle));
+            material.SetVector("_WeatheringStyle", new Vector4(t.mossStyle, t.markStyle, t.softStyle, t.dustStyle));
         }
 
         internal static Color32 ColorOf(Amounts amounts)
@@ -158,29 +159,39 @@ namespace Weathering.Render
         }
 
         private static int coloured = -1;
-        private static float climateWet = -1f, climateWarm = -1f, climateDry = -1f;
-        private static float[] ivyColour;
+        private static float climateWet = -1f, climateWarm = -1f, climateDry = -1f, climateChill = 0f;
+        private static float[] ivyColour, mossColour;
+
+        internal static float[] MossColour
+        {
+            get { return mossColour ?? Tuning.Current.stampMossColor; }
+        }
 
         internal static float[] IvyColour
         {
             get { return ivyColour ?? Tuning.Current.stampIvyColor; }
         }
 
-        internal static void Fresh(float wetness, float warmth, float dryness)
+        internal static void Fresh(float wetness, float warmth, float dryness, float chill)
         {
-            bool moved = Mathf.Abs(wetness - climateWet) > 0.004f || Mathf.Abs(warmth - climateWarm) > 0.004f || Mathf.Abs(dryness - climateDry) > 0.004f;
+            bool moved = Mathf.Abs(wetness - climateWet) > 0.004f || Mathf.Abs(warmth - climateWarm) > 0.004f || Mathf.Abs(dryness - climateDry) > 0.004f
+                || Mathf.Abs(chill - climateChill) > 0.004f;
             if (coloured == Tuning.Version && !moved) return;
             coloured = Tuning.Version;
             climateWet = wetness;
             climateWarm = warmth;
             climateDry = dryness;
-            ivyColour = ColourRule.Climate(Tuning.Current.stampIvyColor, wetness, warmth, dryness);
+            climateChill = chill;
             ApplyAll();
         }
 
         internal static void ApplyAll()
         {
-            if (climateWet >= 0f) ivyColour = ColourRule.Climate(Tuning.Current.stampIvyColor, climateWet, climateWarm, climateDry);
+            if (climateWet >= 0f)
+            {
+                ivyColour = ColourRule.Cold(ColourRule.Climate(Tuning.Current.stampIvyColor, climateWet, climateWarm, climateDry), climateChill);
+                mossColour = ColourRule.Cold(Tuning.Current.stampMossColor, climateChill);
+            }
             for (int i = 0; i < outlineMaterials.Count; i++) ApplyOutline(outlineMaterials[i]);
         }
 

@@ -9,7 +9,7 @@ namespace Weathering.Core
 
         internal static bool Allowed(Place place, bool airless, bool underground, Tuning tuning)
         {
-            if (place == Place.Sky ? !tuning.placeSky : !tuning.placeIndoor) return false;
+            if (Places.Outdoors(place) ? !tuning.placeSky : !tuning.placeIndoor) return false;
             if (airless && !tuning.placeSpace) return false;
             if (underground && !tuning.placeUnderground) return false;
             return true;

@@ -33,6 +33,21 @@ namespace Weathering.Sources
             return exposed;
         }
 
+        internal static int OpenCorners(Building building, int exposed)
+        {
+            var linked = building.Graphic as Graphic_Linked;
+            if (linked == null) return 0;
+            int open = 0;
+            IntVec3 cell = building.Position;
+            for (int c = 0; c < 4; c++)
+            {
+                int next = (c + 1) & 3;
+                if ((exposed & (1 << c)) != 0 || (exposed & (1 << next)) != 0) continue;
+                if (!linked.ShouldLinkWith(cell + GenAdj.CardinalDirections[c] + GenAdj.CardinalDirections[next], building)) open |= 1 << c;
+            }
+            return open;
+        }
+
         internal static bool Stamped(Building building)
         {
             if (building.def.IsWall) return true;
@@ -106,12 +121,47 @@ namespace Weathering.Sources
         internal static Place PlaceOf(Map map, IntVec3 cell)
         {
             if (map == null || !cell.InBounds(map) || !map.roofGrid.Roofed(cell)) return Place.Sky;
+            if (!ShutIn(map, cell)) return Place.Porch;
             return IsSoil(map.terrainGrid.TerrainAt(cell)) ? Place.IndoorSoil : Place.Indoor;
         }
 
-        internal static void SidesByPlace(Building building, int exposed, out int sky, out int soil, out int indoor)
+        internal static bool? ShutInOverride;
+
+        private static bool roomsFailed;
+
+        private static bool ShutIn(Map map, IntVec3 cell)
+        {
+            bool? forced = ShutInOverride;
+            if (forced.HasValue) return forced.Value;
+            if (roomsFailed) return true;
+            try
+            {
+                Room room = cell.GetRoom(map);
+                if (room != null) return !room.PsychologicallyOutdoors;
+                bool any = false;
+                for (int i = 0; i < 4; i++)
+                {
+                    IntVec3 next = cell + GenAdj.CardinalDirections[i];
+                    if (!next.InBounds(map)) continue;
+                    Room beside = next.GetRoom(map);
+                    if (beside == null) continue;
+                    if (!beside.PsychologicallyOutdoors) return true;
+                    any = true;
+                }
+                return !any;
+            }
+            catch (Exception e)
+            {
+                roomsFailed = true;
+                Log.Error("[Weathering] Reading the rooms of a map failed. Everything under a roof counts as indoors, as it did: " + e);
+                return true;
+            }
+        }
+
+        internal static void SidesByPlace(Building building, int exposed, out int sky, out int porch, out int soil, out int indoor)
         {
             sky = 0;
+            porch = 0;
             soil = 0;
             indoor = 0;
             Map map = building.Map;
@@ -122,6 +172,7 @@ namespace Weathering.Sources
                 if ((exposed & bit) == 0) continue;
                 Place place = PlaceOf(map, cell + GenAdj.CardinalDirections[i]);
                 if (place == Place.Sky) sky |= bit;
+                else if (place == Place.Porch) porch |= bit;
                 else if (place == Place.IndoorSoil) soil |= bit;
                 else indoor |= bit;
             }
@@ -135,9 +186,10 @@ namespace Weathering.Sources
             Kind kind = KindOf(building.def);
             if (kind == Kind.Wall && (building.def.IsWall || (TilesKnown(building) && Stamped(building))))
             {
-                int sky, soil, indoor;
-                SidesByPlace(building, ExposedSides(building), out sky, out soil, out indoor);
+                int sky, porch, soil, indoor;
+                SidesByPlace(building, ExposedSides(building), out sky, out porch, out soil, out indoor);
                 if (sky != 0) place = Place.Sky;
+                else if (porch != 0) place = Place.Porch;
                 else if (soil != 0) place = Place.IndoorSoil;
                 else if (indoor == 0) return false;
                 return true;

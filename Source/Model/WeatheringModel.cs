@@ -15,6 +15,7 @@ namespace Weathering.Model
         internal static float? WetnessOverride;
         internal static float? WarmthOverride;
         internal static float? DrynessOverride;
+        internal static float? ChillOverride;
         internal static float? HeatOverride;
         internal static bool? SandlessOverride;
         internal static bool? AirlessOverride;
@@ -52,6 +53,7 @@ namespace Weathering.Model
                 if (!tuning.soot) amounts.soot = 0;
                 if (!tuning.rust) amounts.rust = 0;
                 if (!tuning.dust) amounts.dust = 0;
+                if (!tuning.ivy) amounts.ivy = 0;
                 if (!Allowed(place, Weatherable.OwnerOf(building), facts)) amounts = default(Amounts);
             }
             else
@@ -73,6 +75,7 @@ namespace Weathering.Model
                 if (!tuning.moss) amounts.moss = 0;
                 if (!tuning.grime) amounts.grime = 0;
                 if (!tuning.dust) amounts.dust = 0;
+                if (!tuning.ivy) amounts.ivy = 0;
                 return Allowed(place, Weatherable.OwnerOf(map), facts) ? amounts : default(Amounts);
             }
             Func<Map, IntVec3, int> noted = MapFacts.BridgeLaidTick;
@@ -129,6 +132,7 @@ namespace Weathering.Model
                 if (!tuning.grime) amounts.grime = 0;
                 if (!tuning.rust || !(made.rust > 0f)) amounts.rust = 0;
                 if (!tuning.dust) amounts.dust = 0;
+                if (!tuning.ivy) amounts.ivy = 0;
                 return Allowed(place, owner, facts) ? amounts : default(Amounts);
             }
             bool withMap = placed < 0;
@@ -187,7 +191,7 @@ namespace Weathering.Model
             if (!PlaceRule.AllOn(tuning))
             {
                 Map on = thing.Map;
-                if (on != null && at.InBounds(on) && !Allowed(on.roofGrid.Roofed(at) ? Place.Indoor : Place.Sky, Weatherable.OwnerOf(thing), facts)) return 0;
+                if (on != null && at.InBounds(on) && !Allowed(Weatherable.PlaceOf(on, at), Weatherable.OwnerOf(thing), facts)) return 0;
             }
             byte value;
             Amounts? forced = Forced;
@@ -350,11 +354,12 @@ namespace Weathering.Model
             return factors;
         }
 
-        internal static void ClimateOf(MapFacts facts, out float wetness, out float warmth, out float dryness)
+        internal static void ClimateOf(MapFacts facts, out float wetness, out float warmth, out float dryness, out float chill)
         {
             wetness = WetnessOverride ?? (facts != null ? facts.wetness : 0.5f);
             warmth = WarmthOverride ?? (facts != null ? facts.yearWarmth : 1f);
             dryness = DrynessOverride ?? (facts != null ? facts.dryness : 0f);
+            chill = ChillOverride ?? (WarmthOverride.HasValue || facts == null ? 0f : facts.chill);
         }
 
         internal static AmountInput InputFor(Building building, Place place, MapFacts facts, int epochTick)

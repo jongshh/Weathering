@@ -10,13 +10,16 @@ namespace Weathering.Core
     internal enum Place : byte
     {
         Sky = 0,
-        IndoorSoil = 1,
-        Indoor = 2,
+        Porch = 1,
+        IndoorSoil = 2,
+        Indoor = 3,
     }
 
     internal static class Places
     {
-        internal const int Count = 3;
+        internal const int Count = 4;
+
+        internal static bool Outdoors(Place place) { return place == Place.Sky || place == Place.Porch; }
 
         internal static int Key(int thingId, Place place)
         {

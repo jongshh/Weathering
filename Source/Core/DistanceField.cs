@@ -9,7 +9,7 @@ namespace Weathering.Core
 
         internal static float[] Compute(bool[] outside, int width, int height)
         {
-            var d = new float[width * height];
+            var d = Scratch.Floats(width * height);
             for (int i = 0; i < d.Length; i++) d[i] = outside[i] ? 0f : Far;
 
             for (int y = 0; y < height; y++)

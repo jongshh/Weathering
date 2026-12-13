@@ -388,6 +388,110 @@ namespace Weathering.Upkeep
             if (restored != null) restored(building);
         }
 
+        internal bool drivenFromOutside;
+
+        internal static void StepFromOutside(Map map, int now, Predicate<Building> includes)
+        {
+            MapComponent_WeatheringUpkeep component = For(map);
+            if (component == null) return;
+            component.drivenFromOutside = true;
+            try
+            {
+                AutoRestore.Step(map, component.zone, component.autoOrders, ref component.autoCursor, now, includes);
+            }
+            catch (Exception e)
+            {
+                Log.ErrorOnce("[Weathering] Looking for buildings to restore automatically, asked for by another mod (UpdateAutomaticRestoration), failed: " + e, 0x57580905);
+            }
+        }
+
+        internal static void DrawZoneFromOutside(Map map)
+        {
+            MapComponent_WeatheringUpkeep component = For(map);
+            if (component == null || component.zone == null) return;
+            try
+            {
+                component.zone.DrawNow();
+            }
+            catch (Exception e)
+            {
+                Log.ErrorOnce("[Weathering] Drawing the restore zone, asked for by another mod (DrawRestoreZone), failed: " + e, 0x57580906);
+            }
+        }
+
+        internal static Action<Map> ResetDone;
+
+        internal int ResetAll(bool ownedOnly)
+        {
+            int now = Find.TickManager.TicksGame;
+            int count = 0;
+            bool mapOwned = Weatherable.OwnerOf(map) == Owner.Player;
+            bool loose = !ownedOnly || mapOwned;
+            List<Thing> buildings = map.listerThings.ThingsInGroup(ThingRequestGroup.BuildingArtificial);
+            for (int i = 0; i < buildings.Count; i++)
+            {
+                var building = buildings[i] as Building;
+                if (building == null || !building.Spawned) continue;
+                if (ownedOnly && Weatherable.OwnerOf(building) != Owner.Player) continue;
+                ledger.Set(building.thingIDNumber, now);
+                count++;
+            }
+            if (loose && Tuning.Current.looseChunks)
+            {
+                if (!generatedHere && !chunksBound) BindChunks();
+                List<Thing> chunks = map.listerThings.ThingsInGroup(ThingRequestGroup.Chunk);
+                for (int i = 0; i < chunks.Count; i++)
+                {
+                    Thing chunk = chunks[i];
+                    if (chunk == null || !chunk.Spawned) continue;
+                    chunkKnown[chunk.thingIDNumber] = ((long)chunk.spawnedTick << 32) | (uint)now;
+                    count++;
+                }
+            }
+            if (loose && Tuning.Current.looseBones)
+            {
+                List<Thing> corpses = map.listerThings.ThingsInGroup(ThingRequestGroup.Corpse);
+                for (int i = 0; i < corpses.Count; i++)
+                {
+                    Thing corpse = corpses[i];
+                    if (corpse == null || !corpse.Spawned) continue;
+                    stripped.Set(corpse.thingIDNumber, now);
+                    count++;
+                }
+            }
+            if (loose)
+            {
+                int cells = map.cellIndices.NumGridCells;
+                for (int index = 0; index < cells; index++)
+                {
+                    TerrainDef foundation = map.terrainGrid.FoundationAt(map.cellIndices.IndexToCell(index));
+                    if (foundation == null || !foundation.bridge) continue;
+                    bridges.Set(index, now);
+                    count++;
+                }
+            }
+            autoOrders.Clear();
+            DesignationManager designations = map.designationManager;
+            if (designations != null)
+            {
+                if (UpkeepDefs.Designation != null) designations.RemoveAllDesignationsOfDef(UpkeepDefs.Designation);
+                if (UpkeepDefs.BridgeDesignation != null) designations.RemoveAllDesignationsOfDef(UpkeepDefs.BridgeDesignation);
+            }
+            MapDrawLayer_WeatheringDriver driver = MapDrawLayer_WeatheringDriver.For(map);
+            if (driver != null) driver.RestoredAll();
+            Tuning.Set(Tuning.Current);
+            Action<Map> done = ResetDone;
+            if (done != null) done(map);
+            return count;
+        }
+
+        private int useLooked = -1;
+
+        internal void LookAtUse(int now)
+        {
+            BenchUse.Step(map, ledger, ref useLooked, now);
+        }
+
         public override void MapComponentUpdate()
         {
             if (!chunksBound && !generatedHere)
@@ -404,11 +508,19 @@ namespace Weathering.Upkeep
             }
             try
             {
-                AutoRestore.Step(map, zone, autoOrders, ref autoCursor, Find.TickManager.TicksGame);
+                if (!drivenFromOutside) AutoRestore.Step(map, zone, autoOrders, ref autoCursor, Find.TickManager.TicksGame);
             }
             catch (Exception e)
             {
                 Log.ErrorOnce("[Weathering] Looking for buildings to restore automatically failed: " + e, 0x57580903);
+            }
+            try
+            {
+                LookAtUse(Find.TickManager.TicksGame);
+            }
+            catch (Exception e)
+            {
+                Log.ErrorOnce("[Weathering] Looking at the workbenches in use failed: " + e, 0x57580908);
             }
             if (map != Find.CurrentMap) return;
             if (zone != null) zone.Update();

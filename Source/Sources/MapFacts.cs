@@ -20,6 +20,8 @@ namespace Weathering.Sources
         internal readonly bool sandless;
         internal readonly float dryGround;
         internal readonly float winter;
+        internal float chill;
+        internal float seasonTemperature;
         internal readonly bool airless;
         internal readonly bool underground;
         internal readonly int generationTick;
@@ -54,7 +56,15 @@ namespace Weathering.Sources
 
         internal static MapFacts Read(Map map)
         {
+            int period = Schedule.PeriodTicks(Tuning.Current.updateDays);
+            TickManager ticks = Find.TickManager;
+            return Read(map, Schedule.EpochTick(Schedule.Epoch(ticks != null ? ticks.TicksGame : 0, period), period), period);
+        }
+
+        internal static MapFacts Read(Map map, int epochTick, int periodTicks)
+        {
             float wetness = 0.5f, warmth = 1f, yearWarmth = 1f, dryness = 0f, heat = 0f, dryGround = 0f, winter = 0f;
+            float chill = 0f, season = 21f;
             Tile tile = null;
             bool airless = false, underground = false, sandless = false;
             try
@@ -70,6 +80,13 @@ namespace Weathering.Sources
                     Climate.Read(tile.rainfall, tile.swampiness, tile.temperature, year, airless, out wetness, out warmth, out dryness, out heat);
                     winter = airless ? 0f : 1f - Climate.WinterShare(year);
                     yearWarmth = airless ? 0f : Climate.Warmth(tile.temperature);
+                    if (!airless)
+                    {
+                        TickManager ticks = Find.TickManager;
+                        long first = ((ticks != null ? (long)ticks.gameStartAbsTick : 0L) + epochTick) / Schedule.TicksPerDay;
+                        season = Climate.SpanAverage(year, tile.temperature, first, periodTicks / (float)Schedule.TicksPerDay);
+                        chill = Climate.Chill(season);
+                    }
                 }
             }
             catch (Exception e)
@@ -87,6 +104,8 @@ namespace Weathering.Sources
                 Log.ErrorOnce("[Weathering] Reading whether there is sand about a map failed: " + e, 0x57580085);
             }
             var facts = new MapFacts(map, wetness, warmth, yearWarmth, dryness, heat, sandless, dryGround, winter, airless, underground);
+            facts.chill = chill;
+            facts.seasonTemperature = season;
             try
             {
                 Func<float> degree = StartDegree;
@@ -215,6 +234,8 @@ namespace Weathering.Sources
         {
             if (CameByShip(building)) return ShipLedger.IsAncient(spawnTick);
             if (spawnTick > generationTick + PlacedWithMapWindow) return false;
+            Func<Building, int> restored = RestoredTick;
+            if (restored != null && CleanLedger.CountsFromRestore(spawnTick, restored(building))) return false;
             if (generatedUpTo < 0)
             {
                 Func<Map, int> noted = GeneratedUpTo;

@@ -43,6 +43,7 @@ namespace Weathering.Host
             Tuning.Set(settings.ToTuning());
             ApiBridge.Bind();
             ApiBridge.LeaveOut(settings.excluded, settings.included, false);
+            ApiBridge.LeaveOutFloors(settings.excludedFloors, false);
             ApiBridge.KeepToOutline(settings.outlineOnly, false);
             MapFacts.RestoredTick = MapComponent_WeatheringUpkeep.RestoredTick;
             MapFacts.ShipOrigin = MapComponent_WeatheringUpkeep.ShipOrigin;
@@ -59,8 +60,21 @@ namespace Weathering.Host
             EffectTuning.door = settings.effectDoor;
             EffectTuning.beauty = settings.effectBeauty;
             EffectTuning.clean = settings.effectClean;
-            MapComponent_WeatheringUpkeep.Restored = AmountTable.Forget;
-            MapComponent_WeatheringUpkeep.EachFrame = EffectsSwitch.Frame;
+            MapComponent_WeatheringUpkeep.Restored = building =>
+            {
+                AmountTable.Forget(building);
+                EffectsSwitch.Restored(building);
+            };
+            MapComponent_WeatheringUpkeep.ResetDone = map =>
+            {
+                AmountTable.Clear();
+                EffectsSwitch.Recount(map);
+            };
+            MapComponent_WeatheringUpkeep.EachFrame = map =>
+            {
+                if (!floorsSeen && Tuning.Current.enabled && Tuning.Current.floorSeams) PrepareFloors();
+                EffectsSwitch.Frame(map);
+            };
             AutoRestore.AmountOf = ShownAmounts;
 
             Log.Message("[Weathering] " + VersionText() + " loaded.");
@@ -76,8 +90,35 @@ namespace Weathering.Host
         internal static double WarmMs;
         internal static int WarmMethods;
 
+        private static bool floorsSeen;
+
+        internal static void ClearCache(bool everything = false)
+        {
+            MapCache.Clear(true, everything);
+            PrepareFloors();
+        }
+
+        private static void PrepareFloors()
+        {
+            try
+            {
+                if (Tuning.Current.enabled && Tuning.Current.wallBands) WallBands.Prepare();
+                if (!Tuning.Current.enabled || !Tuning.Current.floorSeams) return;
+                FloorPlain.Prepare();
+                var pictures = FloorFacts.AllPictures();
+                if (pictures.Count == 0) return;
+                floorsSeen = true;
+                MapCache.PrepareSeams(pictures);
+            }
+            catch (Exception e)
+            {
+                Log.Error("[Weathering] Making sure of the maps of the floors failed. Floors keep the marks they had: " + e);
+            }
+        }
+
         private static void Warm()
         {
+            LongEventHandler.ExecuteWhenFinished(PrepareFloors);
             try
             {
                 var defs = DefDatabase<ThingDef>.AllDefsListForReading;
@@ -218,7 +259,16 @@ namespace Weathering.Host
         {
             string before = settings.Signature();
             SettingsWindow.Draw(inRect, settings);
-            if (settings.Signature() != before) Tuning.Set(settings.ToTuning());
+            if (settings.Signature() != before)
+            {
+                bool seams = Tuning.Current.enabled && Tuning.Current.floorSeams;
+                bool bands = Tuning.Current.enabled && Tuning.Current.wallBands;
+                int marks = Tuning.Current.markStyle;
+                Tuning.Set(settings.ToTuning());
+                if (Tuning.Current.markStyle != marks) MapCache.Clear(false);
+                if (!bands && Tuning.Current.enabled && Tuning.Current.wallBands) WallBands.Prepare();
+                if (!seams) PrepareFloors();
+            }
             Push();
         }
 
@@ -228,6 +278,7 @@ namespace Weathering.Host
             RestoreGizmo.Wanted = settings.restoreGizmo;
             AutoRestore.Mode = settings.autoRestore == AutoRestore.Home || settings.autoRestore == AutoRestore.Zone ? settings.autoRestore : AutoRestore.Off;
             AutoRestore.Threshold = Mathf.Clamp(settings.autoThreshold, AutoRule.Least, AutoRule.Most);
+            BenchUse.Enabled = settings.useUpkeep;
             MapDrawLayer_WeatheringDriver.HideThingsBeyond = settings.HideThingsBeyond;
             EffectTuning.benchStrength = settings.effectBenchStrength;
             EffectTuning.doorStrength = settings.effectDoorStrength;

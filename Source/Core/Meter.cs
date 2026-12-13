@@ -22,7 +22,8 @@ namespace Weathering.Core
         internal const int Cache = 5;
         internal const int Pump = 6;
         internal const int Auto = 7;
-        internal const int Count = 8;
+        internal const int Use = 8;
+        internal const int Count = 9;
 
         internal const int PartScan = 0, PartSoot = 1, PartObjects = 2, PartWalls = 3, PartFloors = 4, PartFinalize = 5;
         internal const int PartRetire = 6, PartPage = 7, PartSettle = 8, PartUpload = 9, PartRead = 10, PartApply = 11, PartCount = 12;
@@ -92,7 +93,7 @@ namespace Weathering.Core
         }
 
         internal const int ForStill = 1, ForCache = 2;
-        private static int reserved;
+        private static int reserved, seen;
 
         internal static bool Reserved
         {
@@ -107,12 +108,14 @@ namespace Weathering.Core
         internal static void Reserve(int who)
         {
             reserved |= who;
+            seen &= ~who;
         }
 
         internal static bool TakeReservation(int who)
         {
             bool was = (reserved & who) != 0;
             reserved &= ~who;
+            seen &= ~who;
             return was;
         }
 
@@ -144,6 +147,8 @@ namespace Weathering.Core
             frameTicks = 0;
             frameBakeTicks = 0;
             frameBakes = 0;
+            reserved &= ~seen;
+            seen = reserved;
         }
     }
 }

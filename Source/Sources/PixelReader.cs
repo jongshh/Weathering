@@ -30,7 +30,7 @@ namespace Weathering.Sources
                     if (topDown != null && topDown.Length == width * height * 4)
                     {
                         path = "cpuMip0";
-                        return new MapImage(width, height, MapImage.FlipRows(topDown, width, height));
+                        return new MapImage(width, height, MapImage.FlipRows(topDown, width, height, PixelBuffers.Take(topDown.Length)));
                     }
                 }
             }
@@ -44,7 +44,7 @@ namespace Weathering.Sources
                 Color32[] pixels = texture.GetPixels32();
                 if (pixels != null && pixels.Length == width * height)
                 {
-                    var rgba = new byte[pixels.Length * 4];
+                    var rgba = PixelBuffers.Take(pixels.Length * 4);
                     for (int i = 0; i < pixels.Length; i++)
                     {
                         Color32 c = pixels[i];

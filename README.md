@@ -110,6 +110,8 @@ Buildings with custom rendering methods or additional graphic layers may receive
 
 Weathering provides a Def extension and a public API for customizing rendering, weathering rates, and exclusions.
 
+See [API.md](API.md).
+
 Using the public API and its example code in your own mod needs no permission.
 
 ## License

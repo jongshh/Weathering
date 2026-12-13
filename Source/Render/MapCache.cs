@@ -30,6 +30,11 @@ namespace Weathering.Render
             public bool onPage;
             public float uMin, vMin, uSize = 1f, vSize = 1f;
             public byte[] foot;
+            public bool seams;
+            public bool plain;
+            public string identity, sourcePath;
+            public bool tried;
+            public bool late;
         }
 
         private struct Staged
@@ -49,7 +54,19 @@ namespace Weathering.Render
             public Texture2D map;
             public int width, height, innerWidth, innerHeight;
             public bool fromDisk;
+            public Color32[][] mips;
+            public Color32[] pixels;
         }
+
+        private const int LargePixels = 512 * 512;
+        private const double QuietFrameMs = 0.1;
+        private static int largeWaits;
+
+        internal static int SeamReads, SeamKnown, SeamLate;
+        private static readonly Dictionary<Texture2D, Task<Result>> preparing = new Dictionary<Texture2D, Task<Result>>();
+        internal static int PreparedSeen, PreparedRead;
+        internal static double PreparedMs;
+        private static readonly Color32[] NoPixels = new Color32[0];
 
         private static readonly Queue<Fresh> fresh = new Queue<Fresh>();
         private const int MostWaited = 240;
@@ -71,11 +88,17 @@ namespace Weathering.Render
             public int innerHeight;
             public bool fromDisk;
             public byte[] foot;
+            public bool plain;
+            public Color32[][] mips;
+            public bool needSource;
             public Exception error;
             public Exception cacheError;
         }
 
         private const int MaxWorking = 2;
+        private static readonly Stack<Scratch> scratches = new Stack<Scratch>();
+        private const long MostScratch = 24L * 1024L * 1024L;
+        private static bool lent;
         private const int RetireFrames = 4;
         private const double BusyFrameMs = 0.3;
         private const int MaxSkipped = 3;
@@ -92,6 +115,8 @@ namespace Weathering.Render
         private static readonly Dictionary<Texture2D, Entry> outlines = new Dictionary<Texture2D, Entry>();
         private static readonly Dictionary<Texture2D, Entry> pairs = new Dictionary<Texture2D, Entry>();
         private static readonly Dictionary<Texture2D, Entry> packedMaps = new Dictionary<Texture2D, Entry>();
+        private static readonly Dictionary<Texture2D, Entry> seamMaps = new Dictionary<Texture2D, Entry>();
+        private static readonly HashSet<Material> seamMaterials = new HashSet<Material>();
         private static readonly List<Page> pages = new List<Page>();
         private static PagePacker packer = new PagePacker();
         private static bool pagesRefused;
@@ -117,7 +142,142 @@ namespace Weathering.Render
                 foreach (Entry entry in outlines.Values) yield return entry;
                 foreach (Entry entry in pairs.Values) yield return entry;
                 foreach (Entry entry in packedMaps.Values) yield return entry;
+                foreach (Entry entry in seamMaps.Values) yield return entry;
             }
+        }
+
+        internal static Entry GetSeams(Texture2D source)
+        {
+            Entry entry;
+            if (seamMaps.TryGetValue(source, out entry)) return entry;
+            entry = new Entry { source = source, layout = AtlasLayout.Single, pixelsPerCell = source.width / (float)FloorSeamGenerator.CellsPerPicture, seams = true, state = State.Queued };
+            entry.identity = FloorFacts.Identity(source, out entry.sourcePath);
+            seamMaps[source] = entry;
+            if (entry.identity == null)
+            {
+                Late(entry);
+                return entry;
+            }
+            queued.Enqueue(entry);
+            return entry;
+        }
+
+        private static void Late(Entry entry)
+        {
+            entry.tried = true;
+            entry.plain = true;
+            entry.late = true;
+            entry.state = State.Ready;
+            SeamLate++;
+            ReadyVersion++;
+        }
+
+        internal static void PrepareSeams(List<Texture2D> pictures)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            PreparedSeen = 0;
+            PreparedRead = 0;
+            string folder = Folder;
+            if (folder == null || pictures == null) return;
+            int capMb = Tuning.Current.cacheCapMb;
+            const int most = 16;
+            var running = new List<Task<Result>>();
+            var lanes = new Task[MaxWorking];
+            var laneScratch = new Scratch[MaxWorking];
+            int lane = 0;
+            var spoken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < pictures.Count; i++)
+            {
+                Texture2D picture = pictures[i];
+                if (picture == null) continue;
+                try
+                {
+                    string sourcePath;
+                    string identity = FloorFacts.Identity(picture, out sourcePath);
+                    if (identity == null) continue;
+                    string index = SeamIndex.FileName(SeamId(identity, sourcePath));
+                    spoken.Add(index);
+                    Task<Result> going;
+                    if (preparing.TryGetValue(picture, out going) && !going.IsCompleted) continue;
+                    PreparedSeen++;
+                    ulong known;
+                    bool noSeams;
+                    if (SeamIndex.TryRead(Path.Combine(folder, index), out known, out noSeams)
+                        && (noSeams || File.Exists(Path.Combine(folder, CacheKey.FileName(known))))) continue;
+                    string readPath;
+                    Exception why;
+                    MapImage image = PixelReader.TryRead(picture, out readPath, out why);
+                    if (image == null) continue;
+                    PreparedRead++;
+                    SeamReads++;
+                    float pixelsPerCell = picture.width / (float)FloorSeamGenerator.CellsPerPicture;
+                    Task before = lanes[lane];
+                    Scratch scratch = laneScratch[lane] ?? (laneScratch[lane] = new Scratch());
+                    lent = true;
+                    Task<Result> job = before == null
+                        ? Task.Run(() => Work(image, AtlasLayout.Single, folder, capMb, pixelsPerCell, false, false, true, identity, sourcePath, false, 0, scratch))
+                        : before.ContinueWith(done => Work(image, AtlasLayout.Single, folder, capMb, pixelsPerCell, false, false, true, identity, sourcePath, false, 0, scratch));
+                    lanes[lane] = job;
+                    lane = (lane + 1) % lanes.Length;
+                    preparing[picture] = job;
+                    running.Add(job);
+                    running.RemoveAll(task => task.IsCompleted);
+                    if (running.Count >= most) Task.WaitAny(running.ToArray());
+                }
+                catch (Exception e)
+                {
+                    Log.ErrorOnce("[Weathering] Making sure of the map of a floor's picture (" + picture.name + ") failed. That floor keeps the marks it had: " + e,
+                        unchecked((int)0x575D4000 ^ (picture.name ?? "").GetHashCode()));
+                }
+            }
+            if (spoken.Count > 0) LetOldFloorsGo(folder, spoken);
+            PreparedMs = clock.Elapsed.TotalMilliseconds;
+        }
+
+        private const double FloorDaysKept = 30;
+
+        private static void LetOldFloorsGo(string folder, HashSet<string> spoken)
+        {
+            try
+            {
+                DateTime now = DateTime.UtcNow;
+                var held = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var old = new List<string>();
+                foreach (string file in Directory.GetFiles(folder, "*" + SeamIndex.Extension))
+                {
+                    ulong key;
+                    bool plain;
+                    bool read = SeamIndex.TryRead(file, out key, out plain);
+                    DateTime seen = File.GetLastWriteTimeUtc(file);
+                    if (spoken.Contains(Path.GetFileName(file)))
+                    {
+                        if (read) held.Add(CacheKey.FileName(key));
+                        if ((now - seen).TotalDays > 1) File.SetLastWriteTimeUtc(file, now);
+                    }
+                    else if ((now - seen).TotalDays > FloorDaysKept) old.Add(file);
+                    else if (read) held.Add(CacheKey.FileName(key));
+                }
+                foreach (string file in old)
+                {
+                    ulong key;
+                    bool plain;
+                    if (SeamIndex.TryRead(file, out key, out plain) && !held.Contains(CacheKey.FileName(key)))
+                    {
+                        string map = Path.Combine(folder, CacheKey.FileName(key));
+                        if (File.Exists(map)) File.Delete(map);
+                    }
+                    File.Delete(file);
+                }
+            }
+            catch (Exception e)
+            {
+                Log.WarningOnce("[Weathering] Could not tidy the stored maps of floors that are no longer in the game: " + e, unchecked((int)0x57580203));
+            }
+        }
+
+        internal static bool IsSeams(Material material)
+        {
+            return material != null && seamMaterials.Contains(material);
         }
 
         internal static Entry GetPacked(Texture2D source, AtlasLayout layout, float pixelsPerCell)
@@ -147,6 +307,7 @@ namespace Weathering.Render
             foreach (Entry entry in outlines.Values) if (entry.state == state) count++;
             foreach (Entry entry in pairs.Values) if (entry.state == state) count++;
             foreach (Entry entry in packedMaps.Values) if (entry.state == state) count++;
+            foreach (Entry entry in seamMaps.Values) if (entry.state == state) count++;
             return count;
         }
 
@@ -197,6 +358,18 @@ namespace Weathering.Render
                 int weight = piece.width * piece.height / 2;
                 if (load > 0 && load + weight > FramePixels) break;
                 fresh.Dequeue();
+                if (piece.pixels != null)
+                {
+                    if (piece.entry.source == null) Retire(piece.map);
+                    else
+                    {
+                        piece.map.SetPixels32(piece.pixels);
+                        piece.pixels = null;
+                        fresh.Enqueue(piece);
+                    }
+                    load = FramePixels;
+                    break;
+                }
                 Upload(piece);
                 load += weight;
             }
@@ -211,6 +384,13 @@ namespace Weathering.Render
                 }
                 int weight = Pixels(entry) / 2;
                 if (load > 0 && load + weight > FramePixels) break;
+                if (weight * 2 > LargePixels && Meter.FrameMs >= QuietFrameMs && largeWaits < MaxSkipped)
+                {
+                    largeWaits++;
+                    Meter.Reserve(Meter.ForCache);
+                    break;
+                }
+                if (weight * 2 > LargePixels) largeWaits = 0;
                 working.RemoveAt(i);
                 Finish(entry);
                 load += weight;
@@ -218,12 +398,39 @@ namespace Weathering.Render
             lap = Meter.Lap(Meter.PartUpload, lap);
             while (working.Count < MaxWorking && queued.Count > 0)
             {
-                int weight = Pixels(queued.Peek());
+                Entry next = queued.Peek();
+                int weight = next.seams ? 0 : Pixels(next);
                 if (load > 0 && load + weight > FramePixels) break;
                 Start(queued.Dequeue());
                 load += weight;
             }
+            if (lent && working.Count == 0 && queued.Count == 0 && fresh.Count == 0 && staged.Count == 0 && !Preparing()) LetGo();
             Meter.Lap(Meter.PartRead, lap);
+        }
+
+        private static bool Preparing()
+        {
+            foreach (Task<Result> job in preparing.Values) if (!job.IsCompleted) return true;
+            return false;
+        }
+
+        private static void LetGo()
+        {
+            lock (scratches) scratches.Clear();
+            PixelBuffers.Drop();
+            lent = false;
+        }
+
+        private static Scratch TakeScratch()
+        {
+            lock (scratches) return scratches.Count > 0 ? scratches.Pop() : new Scratch();
+        }
+
+        private static void GiveScratch(Scratch scratch)
+        {
+            if (scratch.Held > MostScratch) return;
+            lock (scratches)
+                if (scratches.Count < MaxWorking) scratches.Push(scratch);
         }
 
         private static int Pixels(Entry entry)
@@ -248,6 +455,17 @@ namespace Weathering.Render
                 entry.state = State.Failed;
                 return;
             }
+            if (entry.seams)
+            {
+                string called = entry.identity, file = entry.sourcePath, where = Folder;
+                Task<Result> made;
+                entry.state = State.Working;
+                entry.job = preparing.TryGetValue(entry.source, out made) && !made.IsCompleted
+                    ? made.ContinueWith(done => Known(called, file, where))
+                    : Task.Run(() => Known(called, file, where));
+                working.Add(entry);
+                return;
+            }
             Exception why;
             MapImage image = PixelReader.TryRead(entry.source, out entry.readPath, out why);
             if (image == null)
@@ -264,17 +482,111 @@ namespace Weathering.Render
             float pixelsPerCell = entry.pixelsPerCell;
             bool mirrored = entry.mirrored;
             bool border = entry.packed;
+            bool seams = entry.seams;
+            string identity = entry.identity, sourcePath = entry.sourcePath;
+            int marks = seams ? 0 : Tuning.Current.markStyle;
             entry.state = State.Working;
-            entry.job = Task.Run(() => Work(image, layout, folder, capMb, pixelsPerCell, mirrored, border));
+            lent = true;
+            entry.job = Task.Run(() =>
+            {
+                Scratch scratch = TakeScratch();
+                try
+                {
+                    return Work(image, layout, folder, capMb, pixelsPerCell, mirrored, border, seams, identity, sourcePath, true, marks, scratch);
+                }
+                finally
+                {
+                    GiveScratch(scratch);
+                }
+            });
             working.Add(entry);
         }
 
-        private static Result Work(MapImage source, AtlasLayout layout, string folder, int capMb, float pixelsPerCell, bool mirrored, bool border)
+        private static ulong SeamId(string identity, string sourcePath)
         {
-            var result = new Result();
+            string stamp = "";
             try
             {
-                ulong key = CacheKey.OfOutline(source, layout, pixelsPerCell, mirrored);
+                if (!string.IsNullOrEmpty(sourcePath) && File.Exists(sourcePath))
+                {
+                    var info = new FileInfo(sourcePath);
+                    stamp = "|" + info.Length + "|" + info.LastWriteTimeUtc.Ticks;
+                }
+            }
+            catch (Exception)
+            {
+            }
+            return CacheKey.OfSeamSource(identity + stamp);
+        }
+
+        private static Result Known(string identity, string sourcePath, string folder)
+        {
+            var result = new Result { needSource = true };
+            try
+            {
+                if (folder == null) return result;
+                ulong key;
+                bool plain;
+                if (!SeamIndex.TryRead(Path.Combine(folder, SeamIndex.FileName(SeamId(identity, sourcePath))), out key, out plain)) return result;
+                if (plain)
+                {
+                    result.plain = true;
+                    result.fromDisk = true;
+                    result.pixels = NoPixels;
+                    result.needSource = false;
+                    return result;
+                }
+                string path = Path.Combine(folder, CacheKey.FileName(key));
+                MapImage map;
+                if (!CacheFile.TryRead(path, key, out map, out result.cacheError))
+                {
+                    File.Delete(Path.Combine(folder, SeamIndex.FileName(SeamId(identity, sourcePath))));
+                    return result;
+                }
+                try { File.SetLastWriteTimeUtc(path, DateTime.UtcNow); } catch (Exception e) { result.cacheError = e; }
+                result.pixels = ToPixels(map.Rgba);
+                result.mips = Levels(map.Rgba, map.Width, map.Height);
+                result.width = map.Width;
+                result.height = map.Height;
+                result.fromDisk = true;
+                result.needSource = false;
+            }
+            catch (Exception e)
+            {
+                result.cacheError = e;
+                result.pixels = null;
+                result.needSource = true;
+            }
+            return result;
+        }
+
+        private static Color32[] ToPixels(byte[] rgba)
+        {
+            var pixels = new Color32[rgba.Length / 4];
+            for (int i = 0; i < pixels.Length; i++)
+            {
+                int o = i * 4;
+                pixels[i] = new Color32(rgba[o], rgba[o + 1], rgba[o + 2], rgba[o + 3]);
+            }
+            return pixels;
+        }
+
+        private static Color32[][] Levels(byte[] rgba, int width, int height)
+        {
+            byte[][] levels = MipLevels.Build(rgba, width, height);
+            var pixels = new Color32[levels.Length][];
+            for (int i = 0; i < levels.Length; i++) pixels[i] = ToPixels(levels[i]);
+            return pixels;
+        }
+
+        private static Result Work(MapImage source, AtlasLayout layout, string folder, int capMb, float pixelsPerCell, bool mirrored, bool border, bool seams,
+            string identity, string sourcePath, bool keep, int marks = 0, Scratch scratch = null)
+        {
+            var result = new Result();
+            Scratch.Use(scratch);
+            try
+            {
+                ulong key = seams ? CacheKey.OfSeams(source) : CacheKey.OfOutline(source, layout, pixelsPerCell, mirrored, marks);
                 string path = folder != null ? Path.Combine(folder, CacheKey.FileName(key)) : null;
                 MapImage map = null;
                 if (path != null && CacheFile.TryRead(path, key, out map, out result.cacheError))
@@ -284,7 +596,8 @@ namespace Weathering.Render
                 }
                 else
                 {
-                    map = OutlineMapGenerator.Generate(source, layout, pixelsPerCell, mirrored);
+                    bool any;
+                    map = seams ? FloorSeamGenerator.Generate(source, out any) : OutlineMapGenerator.Generate(source, layout, pixelsPerCell, mirrored, 1f, marks);
                     if (path != null)
                     {
                         try
@@ -296,8 +609,18 @@ namespace Weathering.Render
                     }
                 }
 
-                if (!layout.IsAtlas && !mirrored) result.foot = FootProfile.Of(map);
+                if (seams)
+                {
+                    result.plain = !FloorSeamGenerator.HasSeams(map);
+                    if (identity != null && folder != null)
+                    {
+                        try { SeamIndex.Write(Path.Combine(folder, SeamIndex.FileName(SeamId(identity, sourcePath))), key, result.plain); }
+                        catch (Exception e) { result.cacheError = e; }
+                    }
+                }
+                else if (!layout.IsAtlas && !mirrored) result.foot = FootProfile.Of(map);
 
+                if (!keep) return result;
                 byte[] rgba = map.Rgba;
                 int wide = map.Width, high = map.Height;
                 if (border)
@@ -306,19 +629,19 @@ namespace Weathering.Render
                     result.innerWidth = map.Width;
                     result.innerHeight = map.Height;
                 }
-                var pixels = new Color32[wide * high];
-                for (int i = 0; i < pixels.Length; i++)
-                {
-                    int o = i * 4;
-                    pixels[i] = new Color32(rgba[o], rgba[o + 1], rgba[o + 2], rgba[o + 3]);
-                }
-                result.pixels = pixels;
+                result.pixels = ToPixels(rgba);
+                if (seams && !result.plain) result.mips = Levels(rgba, wide, high);
                 result.width = wide;
                 result.height = high;
             }
             catch (Exception e)
             {
                 result.error = e;
+            }
+            finally
+            {
+                Scratch.Use(null);
+                PixelBuffers.Give(source.Rgba);
             }
             return result;
         }
@@ -330,6 +653,16 @@ namespace Weathering.Render
             if (result.cacheError != null)
                 Log.WarningOnce("[Weathering] The disk cache of weathering maps could not be read or written. Maps are made again instead: " + result.cacheError,
                     unchecked((int)0x57580201));
+            if (entry.seams && !entry.tried)
+            {
+                if (result.error != null || result.needSource)
+                {
+                    Late(entry);
+                    return;
+                }
+                entry.tried = true;
+                SeamKnown++;
+            }
             if (result.error != null || result.pixels == null)
             {
                 entry.state = State.Failed;
@@ -344,11 +677,23 @@ namespace Weathering.Render
             }
 
             entry.foot = result.foot;
+            if (entry.seams && result.plain)
+            {
+                entry.plain = true;
+                entry.fromDisk = result.fromDisk;
+                entry.state = State.Ready;
+                if (result.fromDisk) FromDisk++; else Generated++;
+                ReadyVersion++;
+                return;
+            }
             var map = new Texture2D(result.width, result.height, TextureFormat.RGBA32, true, true);
             map.name = "WeatheringMap_" + entry.source.name;
-            map.SetPixels32(result.pixels);
+            if (entry.seams) map.wrapMode = TextureWrapMode.Repeat;
+            bool large = result.width * result.height > LargePixels;
+            if (!large) map.SetPixels32(result.pixels);
             fresh.Enqueue(new Fresh { entry = entry, map = map, width = result.width, height = result.height,
-                innerWidth = result.innerWidth, innerHeight = result.innerHeight, fromDisk = result.fromDisk });
+                innerWidth = result.innerWidth, innerHeight = result.innerHeight, fromDisk = result.fromDisk, mips = result.mips,
+                pixels = large ? result.pixels : null });
         }
 
         private static void Upload(Fresh piece)
@@ -359,7 +704,12 @@ namespace Weathering.Render
                 Retire(piece.map);
                 return;
             }
-            piece.map.Apply(true, false);
+            if (piece.mips != null && piece.map.mipmapCount == piece.mips.Length + 1)
+            {
+                for (int i = 0; i < piece.mips.Length; i++) piece.map.SetPixels32(piece.mips[i], i + 1);
+                piece.map.Apply(false, false);
+            }
+            else piece.map.Apply(true, false);
             if (entry.packed)
             {
                 staged.Enqueue(new Staged { entry = entry, map = piece.map, width = piece.width, height = piece.height,
@@ -371,7 +721,8 @@ namespace Weathering.Render
 
         private static void Own(Entry entry, Texture2D map, bool fromDisk)
         {
-            Material material = OverlayMaterials.CreateOutline(map, entry.source.name, entry.packed ? OverlayMaterials.PageQueue : 0);
+            Material material = OverlayMaterials.CreateOutline(map, entry.source.name,
+                entry.seams ? OverlayMaterials.FloorQueue : entry.packed ? OverlayMaterials.PageQueue : 0);
             if (material == null)
             {
                 UnityEngine.Object.Destroy(map);
@@ -380,7 +731,8 @@ namespace Weathering.Render
             }
             entry.map = map;
             entry.material = material;
-            entry.over = OverlayMaterials.CreateOutline(map, entry.source.name, OverlayMaterials.RealtimeQueue);
+            if (entry.seams) seamMaterials.Add(material);
+            else entry.over = OverlayMaterials.CreateOutline(map, entry.source.name, OverlayMaterials.RealtimeQueue);
             entry.fromDisk = fromDisk;
             entry.state = State.Ready;
             if (fromDisk) FromDisk++; else Generated++;
@@ -548,11 +900,14 @@ namespace Weathering.Render
             if (item != null) retired.Add(new KeyValuePair<int, UnityEngine.Object>(Time.frameCount, item));
         }
 
-        internal static void Clear(bool deleteFiles)
+        internal static void Clear(bool deleteFiles, bool floorsToo = false)
         {
             Drop(outlines);
             Drop(pairs);
             Drop(packedMaps);
+            Drop(seamMaps);
+            seamMaterials.Clear();
+            if (deleteFiles && floorsToo) preparing.Clear();
             while (staged.Count > 0) Retire(staged.Dequeue().map);
             while (fresh.Count > 0) Retire(fresh.Dequeue().map);
             packer = new PagePacker();
@@ -563,7 +918,7 @@ namespace Weathering.Render
             queued.Clear();
             working.Clear();
             ReadyVersion++;
-            if (deleteFiles) DeleteFiles(Folder);
+            if (deleteFiles) DeleteFiles(Folder, floorsToo);
         }
 
         private static void Drop(Dictionary<Texture2D, Entry> kind)
@@ -600,15 +955,41 @@ namespace Weathering.Render
             return total;
         }
 
-        private static void DeleteFiles(string folder)
+        private static void DeleteFiles(string folder, bool floorsToo)
         {
             try
             {
                 if (folder == null || !Directory.Exists(folder)) return;
-                foreach (string file in Directory.GetFiles(folder))
+                string[] files = Directory.GetFiles(folder);
+                bool making = Preparing();
+                HashSet<string> stay = null;
+                if (!floorsToo)
                 {
-                    if (file.EndsWith(CacheFile.Extension, StringComparison.OrdinalIgnoreCase) || file.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
-                        File.Delete(file);
+                    stay = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    stay.Add(CacheKey.FileName(CacheKey.OfWallBands()));
+                    stay.Add(CacheKey.FileName(CacheKey.OfFloorPlain()));
+                    foreach (string file in files)
+                    {
+                        ulong key;
+                        bool plain;
+                        if (file.EndsWith(SeamIndex.Extension, StringComparison.OrdinalIgnoreCase) && SeamIndex.TryRead(file, out key, out plain))
+                            stay.Add(CacheKey.FileName(key));
+                    }
+                }
+                foreach (string file in files)
+                {
+                    if (file.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (floorsToo || !making) File.Delete(file);
+                    }
+                    else if (file.EndsWith(SeamIndex.Extension, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (floorsToo) File.Delete(file);
+                    }
+                    else if (file.EndsWith(CacheFile.Extension, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (stay == null || !stay.Contains(Path.GetFileName(file))) File.Delete(file);
+                    }
                 }
             }
             catch (Exception e)
@@ -617,11 +998,31 @@ namespace Weathering.Render
             }
         }
 
+        internal static void TrimNow(int capMb, out int before, out int after)
+        {
+            before = after = 0;
+            string folder = Folder;
+            if (folder == null || !Directory.Exists(folder)) return;
+            before = Directory.GetFiles(folder, "*" + CacheFile.Extension).Length;
+            Trim(folder, capMb);
+            after = Directory.GetFiles(folder, "*" + CacheFile.Extension).Length;
+        }
+
         private static void Trim(string folder, int capMb)
         {
+            var stay = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            stay.Add(CacheKey.FileName(CacheKey.OfWallBands()));
+            stay.Add(CacheKey.FileName(CacheKey.OfFloorPlain()));
+            foreach (string file in Directory.GetFiles(folder, "*" + SeamIndex.Extension))
+            {
+                ulong key;
+                bool plain;
+                if (SeamIndex.TryRead(file, out key, out plain)) stay.Add(CacheKey.FileName(key));
+            }
             var files = new List<LruPolicy.Entry>();
             foreach (string file in Directory.GetFiles(folder, "*" + CacheFile.Extension))
             {
+                if (stay.Contains(Path.GetFileName(file))) continue;
                 var info = new FileInfo(file);
                 files.Add(new LruPolicy.Entry { path = file, bytes = info.Length, lastUseTicks = info.LastWriteTimeUtc.Ticks });
             }

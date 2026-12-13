@@ -34,6 +34,14 @@ namespace Weathering.Core
         internal const int MossStyles = 2;
         public int mossStyle;
 
+        internal const int MarkStyles = 2;
+        public int markStyle;
+        public int softStyle;
+
+        public bool floorSeams;
+
+        public bool wallBands;
+
         public float[] materialMoss = (float[])MaterialRule.DefaultMoss.Clone();
         public float[] materialGrime = (float[])MaterialRule.DefaultGrime.Clone();
         public float[] materialDust = (float[])MaterialRule.DefaultDust.Clone();
@@ -48,6 +56,10 @@ namespace Weathering.Core
 
         public bool looseChunks;
         public bool looseBones;
+
+        internal const float SpeedMost = 2f;
+        public float outdoorSpeed = 1f;
+        public float indoorSpeed = 1f;
 
         public float cap = 1f;
         public float settlementDaysMin = 30f;

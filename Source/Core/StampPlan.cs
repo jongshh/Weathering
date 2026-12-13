@@ -164,6 +164,11 @@ namespace Weathering.Core
 
         internal static int BuildFloor(float moss, float grime, float dust, float ivy, int openSides, int seed, Stamp[] buffer)
         {
+            return BuildFloor(moss, grime, dust, ivy, openSides, seed, buffer, true);
+        }
+
+        internal static int BuildFloor(float moss, float grime, float dust, float ivy, int openSides, int seed, Stamp[] buffer, bool inside)
+        {
             int count = 0;
             if (dust > 0f)
             {
@@ -178,7 +183,7 @@ namespace Weathering.Core
             if (moss > 0f)
             {
                 uint h = Hash.Mix(seed, 701);
-                count = Add(buffer, count, FloorMossFirst + Pick(h, FloorMossCount), Turns(h), Bit(h, 16), Channel.Moss, moss, 0.40f + 1.70f * Hash.Unit(h), h);
+                if (inside) count = Add(buffer, count, FloorMossFirst + Pick(h, FloorMossCount), Turns(h), Bit(h, 16), Channel.Moss, moss, 0.40f + 1.70f * Hash.Unit(h), h);
                 for (int side = 0; side < 4; side++)
                 {
                     if ((openSides & (1 << side)) == 0) continue;
@@ -189,7 +194,7 @@ namespace Weathering.Core
             if (ivy > 0f)
             {
                 uint h = Hash.Mix(seed, 730);
-                count = Add(buffer, count, IvyFloorFirst + Pick(h, FloorMossCount), Turns(h), Bit(h, 16), Channel.Ivy, ivy, 0.40f + 1.70f * Hash.Unit(h), h);
+                if (inside) count = Add(buffer, count, IvyFloorFirst + Pick(h, FloorMossCount), Turns(h), Bit(h, 16), Channel.Ivy, ivy, 0.40f + 1.70f * Hash.Unit(h), h);
                 for (int side = 0; side < 4; side++)
                 {
                     if ((openSides & (1 << side)) == 0) continue;

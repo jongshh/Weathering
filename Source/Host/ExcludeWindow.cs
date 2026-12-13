@@ -14,7 +14,8 @@ namespace Weathering.Host
 
         private sealed class Entry
         {
-            public ThingDef def;
+            public Def def;
+            public bool floor;
             public string name;
             public string label;
             public string search;
@@ -30,6 +31,7 @@ namespace Weathering.Host
 
         private readonly WeatheringSettings settings;
         private readonly HashSet<string> chosen = new HashSet<string>();
+        private readonly HashSet<string> chosenFloors = new HashSet<string>();
         private readonly HashSet<string> preset = new HashSet<string>();
         private readonly List<string> backElsewhere = new List<string>();
         private readonly HashSet<string> rim = new HashSet<string>();
@@ -37,7 +39,7 @@ namespace Weathering.Host
         private readonly List<string> groupNames = new List<string>();
         private readonly List<Row> rows = new List<Row>();
         private readonly HashSet<int> open = new HashSet<int>();
-        private readonly HashSet<ThingDef> noIcon = new HashSet<ThingDef>();
+        private readonly HashSet<Def> noIcon = new HashSet<Def>();
         private int[] found = new int[0], foundChosen = new int[0];
         private string search = "";
         private string filteredSearch = "";
@@ -51,6 +53,29 @@ namespace Weathering.Host
         internal int EntryCount { get { return entries.Count; } }
         internal int GroupCount { get { return groupNames.Count; } }
         internal int ChosenCount { get { return chosen.Count; } }
+        internal int ChosenFloorCount { get { return chosenFloors.Count; } }
+        internal int FloorCount
+        {
+            get
+            {
+                int sum = 0;
+                for (int i = 0; i < entries.Count; i++)
+                    if (entries[i].floor) sum++;
+                return sum;
+            }
+        }
+
+        private bool Left(Entry entry)
+        {
+            return (entry.floor ? chosenFloors : chosen).Contains(entry.name);
+        }
+
+        private void SetLeft(Entry entry, bool left)
+        {
+            HashSet<string> set = entry.floor ? chosenFloors : chosen;
+            if (left) set.Add(entry.name);
+            else set.Remove(entry.name);
+        }
         internal int OutlineCount { get { return rim.Count; } }
         internal int FoundCount
         {
@@ -95,6 +120,9 @@ namespace Weathering.Host
             if (settings.outlineOnly != null)
                 for (int i = 0; i < settings.outlineOnly.Count; i++)
                     if (!string.IsNullOrEmpty(settings.outlineOnly[i])) rim.Add(settings.outlineOnly[i]);
+            if (settings.excludedFloors != null)
+                for (int i = 0; i < settings.excludedFloors.Count; i++)
+                    if (!string.IsNullOrEmpty(settings.excludedFloors[i])) chosenFloors.Add(settings.excludedFloors[i]);
             Gather();
             var back = new HashSet<string>();
             if (settings.included != null)
@@ -127,7 +155,7 @@ namespace Weathering.Host
                     int order;
                     if (def.modContentPack == null || !modOrder.TryGetValue(def.modContentPack, out order)) order = noMod;
                     if (!names.ContainsKey(order)) names[order] = order == noMod ? (string)"WX_ExcludeNoMod".Translate() : def.modContentPack.Name;
-                    entries.Add(Made(def, def.defName, order, names[order]));
+                    entries.Add(Made(def, def.defName, order, names[order], false));
                     listed.Add(def.defName);
                     if (ApiBridge.LeftOutByDefault(def)) preset.Add(def.defName);
                 }
@@ -142,10 +170,38 @@ namespace Weathering.Host
             {
                 if (!listed.Add(name)) continue;
                 if (!names.ContainsKey(missing)) names[missing] = "WX_ExcludeMissing".Translate();
-                entries.Add(Made(DefDatabase<ThingDef>.GetNamedSilentFail(name), name, missing, names[missing]));
+                entries.Add(Made(DefDatabase<ThingDef>.GetNamedSilentFail(name), name, missing, names[missing], false));
             }
 
-            entries.Sort((a, b) => a.order != b.order ? a.order.CompareTo(b.order) : string.Compare(a.label, b.label, StringComparison.CurrentCultureIgnoreCase));
+            var listedFloors = new HashSet<string>();
+            List<TerrainDef> terrains = DefDatabase<TerrainDef>.AllDefsListForReading;
+            for (int i = 0; i < terrains.Count; i++)
+            {
+                TerrainDef def = terrains[i];
+                try
+                {
+                    if (def == null || string.IsNullOrEmpty(def.defName) || !FloorFacts.Weathers(def)) continue;
+                    int order;
+                    if (def.modContentPack == null || !modOrder.TryGetValue(def.modContentPack, out order)) order = noMod;
+                    if (!names.ContainsKey(order)) names[order] = order == noMod ? (string)"WX_ExcludeNoMod".Translate() : def.modContentPack.Name;
+                    entries.Add(Made(def, def.defName, order, names[order], true));
+                    listedFloors.Add(def.defName);
+                }
+                catch (Exception e)
+                {
+                    Log.ErrorOnce("[Weathering] A floor def could not be put on the list of what to leave out. It is not shown there: " + e, 0x57580740 ^ i);
+                }
+            }
+            foreach (string name in new List<string>(chosenFloors))
+            {
+                if (!listedFloors.Add(name)) continue;
+                if (!names.ContainsKey(missing)) names[missing] = "WX_ExcludeMissing".Translate();
+                entries.Add(Made(DefDatabase<TerrainDef>.GetNamedSilentFail(name), name, missing, names[missing], true));
+            }
+
+            entries.Sort((a, b) => a.order != b.order ? a.order.CompareTo(b.order)
+                : a.floor != b.floor ? (a.floor ? 1 : -1)
+                : string.Compare(a.label, b.label, StringComparison.CurrentCultureIgnoreCase));
             int last = -1;
             for (int i = 0; i < entries.Count; i++)
             {
@@ -160,12 +216,13 @@ namespace Weathering.Host
             foundChosen = new int[groupNames.Count];
         }
 
-        private static Entry Made(ThingDef def, string name, int order, string modName)
+        private static Entry Made(Def def, string name, int order, string modName, bool floor)
         {
             string label = def != null && !string.IsNullOrEmpty(def.label) ? (string)def.LabelCap : name;
             return new Entry
             {
                 def = def,
+                floor = floor,
                 name = name,
                 label = label,
                 order = order,
@@ -176,7 +233,7 @@ namespace Weathering.Host
         private bool Finds(Entry entry, string needle)
         {
             if (needle.Length != 0 && !entry.search.Contains(needle)) return false;
-            return !onlyChosen || chosen.Contains(entry.name) || rim.Contains(entry.name);
+            return !onlyChosen || Left(entry) || (!entry.floor && rim.Contains(entry.name));
         }
 
         private void Filter(bool searched)
@@ -218,7 +275,7 @@ namespace Weathering.Host
             for (int i = 0; i < entries.Count; i++)
             {
                 Entry entry = entries[i];
-                if (!chosen.Contains(entry.name)) continue;
+                if (!Left(entry)) continue;
                 if (needle.Length != 0 && !entry.search.Contains(needle)) continue;
                 foundChosen[entry.group]++;
             }
@@ -236,6 +293,10 @@ namespace Weathering.Host
             back.Sort(StringComparer.Ordinal);
             settings.excluded = next;
             settings.included = back;
+            var floors = new List<string>(chosenFloors);
+            floors.Sort(StringComparer.Ordinal);
+            settings.excludedFloors = floors;
+            ApiBridge.LeaveOutFloors(floors, false);
             ApiBridge.LeaveOut(next, back, true);
             dirty = true;
             Count();
@@ -249,11 +310,20 @@ namespace Weathering.Host
             return chosen.Contains(name);
         }
 
+        internal bool ToggleFloor(string name)
+        {
+            if (!chosenFloors.Remove(name)) chosenFloors.Add(name);
+            Apply();
+            stale = true;
+            return chosenFloors.Contains(name);
+        }
+
         internal int PresetCount { get { return preset.Count; } }
 
         internal void ToDefaults()
         {
             chosen.Clear();
+            chosenFloors.Clear();
             foreach (string name in preset) chosen.Add(name);
             Apply();
             stale = true;
@@ -308,14 +378,15 @@ namespace Weathering.Host
             search = Widgets.TextField(new Rect(line.x + labelWidth, line.y + 2f, 220f, 26f), search ?? "");
             Widgets.CheckboxLabeled(new Rect(line.x + labelWidth + 236f, line.y, 200f, line.height), "WX_ExcludeOnlyChosen".Translate(), ref onlyChosen, false, null, null, false, false);
             var clear = new Rect(line.xMax - 180f, line.y, 180f, line.height);
-            if (Widgets.ButtonText(clear, "WX_ExcludeClear".Translate()) && chosen.Count > 0)
+            if (Widgets.ButtonText(clear, "WX_ExcludeClear".Translate()) && chosen.Count + chosenFloors.Count > 0)
             {
                 chosen.Clear();
+                chosenFloors.Clear();
                 Apply();
                 stale = true;
             }
             Text.Anchor = TextAnchor.MiddleRight;
-            Widgets.Label(new Rect(clear.x - 150f, line.y, 140f, line.height), "WX_ExcludeCount".Translate(chosen.Count.ToString()));
+            Widgets.Label(new Rect(clear.x - 150f, line.y, 140f, line.height), "WX_ExcludeCount".Translate((chosen.Count + chosenFloors.Count).ToString()));
             Text.Anchor = TextAnchor.UpperLeft;
 
             if (search != filteredSearch || onlyChosen != filteredOnlyChosen)
@@ -401,8 +472,7 @@ namespace Weathering.Host
                 {
                     Entry entry = entries[i];
                     if (entry.group != group || !Finds(entry, needle)) continue;
-                    if (all) chosen.Remove(entry.name);
-                    else chosen.Add(entry.name);
+                    SetLeft(entry, !all);
                 }
                 return true;
             }
@@ -423,7 +493,7 @@ namespace Weathering.Host
         private bool Line(Rect at, Entry entry)
         {
             Widgets.DrawHighlightIfMouseover(at);
-            bool left = chosen.Contains(entry.name);
+            bool left = Left(entry);
             Mark(at.x + 52f, at.y + 3f, left ? Widgets.CheckboxOffTex : Widgets.CheckboxOnTex);
             if (entry.def != null && !noIcon.Contains(entry.def))
             {
@@ -447,7 +517,16 @@ namespace Weathering.Host
             float lookWidth = lookWidths[0] + 14f + lookWidths[1];
             var look = new Rect(at.xMax - lookWidth - 6f, at.y + 3f, lookWidth, 24f);
             bool lookChanged = false;
-            if (!left)
+            if (entry.floor)
+            {
+                TooltipHandler.TipRegion(look, "WX_ExcludeFloorTip".Translate());
+                GUI.color = new Color(1f, 1f, 1f, 0.6f);
+                Text.Anchor = TextAnchor.MiddleRight;
+                Widgets.Label(look, "WX_ExcludeFloor".Translate());
+                Text.Anchor = TextAnchor.UpperLeft;
+                GUI.color = Color.white;
+            }
+            else if (!left)
             {
                 int picked = rim.Contains(entry.name) ? 1 : 0;
                 float x = look.x;
@@ -491,8 +570,7 @@ namespace Weathering.Host
             Text.WordWrap = true;
             Text.Anchor = TextAnchor.UpperLeft;
             if (lookChanged || !Widgets.ButtonInvisible(new Rect(at.x, at.y, look.x - 4f - at.x, at.height))) return false;
-            if (left) chosen.Remove(entry.name);
-            else chosen.Add(entry.name);
+            SetLeft(entry, !left);
             return true;
         }
     }

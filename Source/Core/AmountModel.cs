@@ -31,6 +31,7 @@ namespace Weathering.Core
     {
         internal const float Variation = 0.25f;
         internal const float IndoorSoilMoss = 0.5f;
+        internal const float PorchMoss = 0.6f;
         internal const float IndoorStain = 0.25f;
         internal const float FactionSkyStainCap = 0.25f;
         internal const float FactionIndoorStainCap = 0.05f;
@@ -40,29 +41,31 @@ namespace Weathering.Core
         internal static float StainCeiling(Owner owner, Place place)
         {
             if (owner != Owner.Faction) return 1f;
-            return place == Place.Sky ? FactionSkyStainCap : FactionIndoorStainCap;
+            return Places.Outdoors(place) ? FactionSkyStainCap : FactionIndoorStainCap;
         }
 
         internal static float GrowthCeiling(Owner owner, Place place)
         {
             if (owner != Owner.Faction) return 1f;
+            if (place == Place.Porch) return FactionSkyGrowthCap * PorchMoss;
             return place == Place.Sky ? FactionSkyGrowthCap : FactionIndoorGrowthCap;
         }
 
         internal static float MossRate(Owner owner, Place place)
         {
             if (owner == Owner.Ruin || place == Place.Sky) return 1f;
+            if (place == Place.Porch) return PorchMoss;
             return place == Place.IndoorSoil ? IndoorSoilMoss : 0f;
         }
 
         internal static float StainRate(Owner owner, Place place)
         {
-            return owner == Owner.Ruin || place == Place.Sky ? 1f : IndoorStain;
+            return owner == Owner.Ruin || Places.Outdoors(place) ? 1f : IndoorStain;
         }
 
         internal static float DustRate(Owner owner, Place place)
         {
-            return owner == Owner.Ruin || place == Place.Sky ? 1f : 0f;
+            return owner == Owner.Ruin || Places.Outdoors(place) ? 1f : 0f;
         }
 
         internal static float SettlementDays(float unit, Tuning tuning)
@@ -80,6 +83,12 @@ namespace Weathering.Core
         }
 
         internal const float IvyPart = 0.5f;
+
+        internal static float PlaceSpeed(Place place, Tuning tuning)
+        {
+            float speed = Places.Outdoors(place) ? tuning.outdoorSpeed : tuning.indoorSpeed;
+            return speed > 0f ? speed : 0f;
+        }
 
         internal static Amounts Compute(AmountInput input, Tuning tuning)
         {
@@ -108,12 +117,13 @@ namespace Weathering.Core
             MaterialRule.Split(input.material ? input.grimeFactor : 1f, out grimeSpeed, out grimeShare);
             MaterialRule.Split(input.rustFactor, out rustSpeed, out rustShare);
             MaterialRule.Split(input.material ? input.dustFactor : 1f, out dustSpeed, out dustShare);
-            float mossBasis = Basis(growing, tuning, MossRate(input.owner, input.place) * mossSpeed, scale, growthCeiling);
-            float stainRate = StainRate(input.owner, input.place);
+            float placeSpeed = PlaceSpeed(input.place, tuning);
+            float mossBasis = Basis(growing, tuning, MossRate(input.owner, input.place) * mossSpeed * placeSpeed, scale, growthCeiling);
+            float stainRate = StainRate(input.owner, input.place) * placeSpeed;
             float grimeBasis = Basis(input, tuning, stainRate * grimeSpeed, scale, stainCeiling);
             AmountInput rusting = input;
             bool rustless = false;
-            if (input.airless && input.place == Place.Sky)
+            if (input.airless && Places.Outdoors(input.place))
             {
                 if (!input.shipped)
                 {
@@ -126,7 +136,7 @@ namespace Weathering.Core
                 }
             }
             float rustBasis = rustShare > 0f && !rustless ? Basis(rusting, tuning, stainRate * rustSpeed, scale, stainCeiling) : 0f;
-            float dustBasis = Basis(growing, tuning, DustRate(input.owner, input.place) * dustSpeed, scale, growthCeiling);
+            float dustBasis = Basis(growing, tuning, DustRate(input.owner, input.place) * dustSpeed * placeSpeed, scale, growthCeiling);
 
             float held = Clamp01(wet - (input.dryGround > 0f ? input.dryGround : 0f));
             float moss = tuning.moss ? mossBasis * held * Clamp01(input.warmth) * mossShare * intact * tuning.mossStrength : 0f;
@@ -225,6 +235,29 @@ namespace Weathering.Core
             for (int i = 1; i < Months; i++)
                 if (months[i] < coldest) coldest = months[i];
             return Clamp01((coldest - WinterNone) / (WinterAll - WinterNone));
+        }
+
+        internal const int DaysPerMonth = 5, DaysPerYear = Months * DaysPerMonth;
+
+        internal static float SpanAverage(float[] months, float yearAverage, long fromDay, float days)
+        {
+            if (months == null || months.Length < Months) return yearAverage;
+            int count = !(days >= 1f) ? 1 : days >= DaysPerYear ? DaysPerYear : (int)(days + 0.5f);
+            int day = (int)(((fromDay % DaysPerYear) + DaysPerYear) % DaysPerYear);
+            float sum = 0f;
+            for (int i = 0; i < count; i++)
+            {
+                sum += months[day / DaysPerMonth];
+                if (++day == DaysPerYear) day = 0;
+            }
+            return sum / count;
+        }
+
+        internal const float ChillFrom = 10f, ChillFull = -15f;
+
+        internal static float Chill(float temperature)
+        {
+            return Clamp01((ChillFrom - temperature) / (ChillFrom - ChillFull));
         }
 
         internal static float Wetness(float rainfall, float swampiness)

@@ -24,6 +24,30 @@ namespace Weathering.Sources
             return answer;
         }
 
+        private static readonly Dictionary<Type, bool> graphicOwn = new Dictionary<Type, bool>();
+        private static readonly Type[] graphicArguments = { typeof(SectionLayer), typeof(Thing), typeof(float) };
+
+        internal static bool GraphicPrints(Graphic graphic)
+        {
+            if (graphic == null) return false;
+            Type type = graphic.GetType();
+            bool answer;
+            if (graphicOwn.TryGetValue(type, out answer)) return answer;
+            try
+            {
+                MethodInfo print = DrawScan.Find(type, "Print", graphicArguments);
+                answer = print != null && print.DeclaringType != null && print.DeclaringType.Assembly != typeof(Thing).Assembly;
+            }
+            catch (Exception e)
+            {
+                Log.ErrorOnce("[Weathering] Could not tell how the graphic " + type.FullName + " prints. Walls drawn with it keep the marks of their cells: " + e,
+                    0x57630000 ^ type.GetHashCode());
+                answer = false;
+            }
+            graphicOwn[type] = answer;
+            return answer;
+        }
+
         private static readonly Dictionary<Type, bool> compOwn = new Dictionary<Type, bool>();
 
         internal static bool CompPrints(Type type)

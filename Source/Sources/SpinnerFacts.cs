@@ -129,7 +129,7 @@ namespace Weathering.Sources
             {
                 kind = Kind.None;
                 Log.ErrorOnce("[Weathering] Looking at how the comp " + compClass.FullName + " draws failed. Its turning parts get no weathering: " + e,
-                    unchecked((int)0x57580350 ^ (compClass.FullName ?? "").GetHashCode()));
+                    unchecked((int)0x57580356 ^ (compClass.FullName ?? "").GetHashCode()));
             }
             comps[compClass] = kind;
             return kind;

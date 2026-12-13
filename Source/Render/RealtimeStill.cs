@@ -41,6 +41,7 @@ namespace Weathering.Render
                 hash = PlaneShapes.Step(hash, (uint)(item.amounts.moss | (item.amounts.grime << 8) | (item.amounts.rust << 16)) | ((uint)item.amounts.soot << 24));
                 hash = PlaneShapes.Step(hash, item.amounts.dust);
                 hash = PlaneShapes.Step(hash, (uint)(item.other.moss | (item.other.grime << 8) | (item.other.rust << 16)) | ((uint)item.other.dust << 24));
+                hash = PlaneShapes.Step(hash, (uint)(item.amounts.ivy | (item.other.ivy << 8) | (item.other.soot << 16)) | (OverlayMaterials.IsRimOnly(thing.def) ? 1u << 24 : 0u));
                 hash = PlaneShapes.Step(hash, (uint)item.material.GetHashCode());
                 if (item.panels) continue;
                 if (item.top)

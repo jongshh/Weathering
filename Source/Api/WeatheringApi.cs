@@ -27,7 +27,7 @@ namespace Weathering.Api
 
     public static class WeatheringApi
     {
-        public const int Version = 1;
+        public const int Version = 2;
 
         internal sealed class FactorEntry
         {
@@ -47,10 +47,13 @@ namespace Weathering.Api
 
         internal static Func<Map, bool> Active;
         internal static Func<Thing, WeatheringAmounts> Amounts;
+        internal static Func<Thing, float> Ivy;
         internal static Action<Map, CellRect> Dirty;
         internal static Action Changed;
         internal static Func<Room, WeatheringAmounts> RoomAmounts;
         internal static Func<Pawn, string> Surroundings;
+        internal static Action<Map, int, Predicate<Building>> AutoStep;
+        internal static Action<Map> ZoneDraw;
 
         public static bool IsActive(Map map)
         {
@@ -64,6 +67,12 @@ namespace Weathering.Api
             return thing != null && amounts != null ? amounts(thing) : default(WeatheringAmounts);
         }
 
+        public static float IvyFor(Thing thing)
+        {
+            Func<Thing, float> ivy = Ivy;
+            return thing != null && ivy != null ? ivy(thing) : 0f;
+        }
+
         public static WeatheringAmounts AmountsIn(Room room)
         {
             Func<Room, WeatheringAmounts> amounts = RoomAmounts;
@@ -75,6 +84,18 @@ namespace Weathering.Api
             Func<Pawn, string> surroundings = Surroundings;
             string text = pawn != null && surroundings != null ? surroundings(pawn) : null;
             return text ?? "";
+        }
+
+        public static void UpdateAutomaticRestoration(Map map, int ticksGame, Predicate<Building> includes)
+        {
+            Action<Map, int, Predicate<Building>> step = AutoStep;
+            if (map != null && step != null) step(map, ticksGame, includes);
+        }
+
+        public static void DrawRestoreZone(Map map)
+        {
+            Action<Map> draw = ZoneDraw;
+            if (map != null && draw != null) draw(map);
         }
 
         public static bool RegisterFactor(string owner, WeatheringFactor factor)

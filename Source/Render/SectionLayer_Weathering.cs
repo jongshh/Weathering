@@ -16,6 +16,10 @@ namespace Weathering.Render
         internal int looseQuads;
         internal int partQuads;
         internal int floorQuads;
+        internal int seamQuads;
+        internal int plainQuads;
+        internal int bandQuads;
+        internal int slantQuads;
         internal int moundQuads;
         internal int objectQuads;
         internal int sootQuads;
@@ -156,6 +160,10 @@ namespace Weathering.Render
             looseQuads = 0;
             partQuads = 0;
             floorQuads = 0;
+            seamQuads = 0;
+            plainQuads = 0;
+            bandQuads = 0;
+            slantQuads = 0;
             moundQuads = 0;
             objectQuads = 0;
             sootQuads = 0;
@@ -185,10 +193,13 @@ namespace Weathering.Render
         internal void ShowThings(bool show)
         {
             Material walls = StampPrinter.Material, floors = StampPrinter.FloorMaterial;
+            Material bands = WallBands.Material, over = StampPrinter.OverMaterial, soot = WallBands.SootMaterial;
+            Material plain = FloorPlain.Material;
             for (int i = 0; i < subMeshes.Count; i++)
             {
                 LayerSubMesh sub = subMeshes[i];
-                if (sub.material != walls && sub.material != floors) sub.disabled = !show;
+                if (sub.material == null || sub.material == bands || sub.material == over || sub.material == soot) continue;
+                if (sub.material != walls && sub.material != floors && sub.material != plain && !MapCache.IsSeams(sub.material)) sub.disabled = !show;
             }
         }
 
@@ -260,6 +271,20 @@ namespace Weathering.Render
         private static readonly List<bool> wallSplit = new List<bool>();
         private static int[] gridSource = new int[0], gridNearest = new int[0], gridDistance = new int[0], gridQueue = new int[0];
         private static readonly List<SootSource> sootSources = new List<SootSource>();
+        private static readonly Amounts[] bandBy = new Amounts[8];
+        private static readonly byte[] bandSoot = new byte[4];
+
+        private static float[] slantPool = new float[8 * 64];
+        private static int[] slantOwners = new int[64];
+        private static float[] slantBoxes = new float[4 * 64];
+        private static bool[] slantCells = new bool[0];
+        private static bool[] slantNear = new bool[0];
+        private static readonly SlantEdge[] slantEdges = new SlantEdge[128];
+        private static readonly SlantIndex slantIndex = new SlantIndex();
+        private static readonly List<int> slantWalls = new List<int>();
+        private static int slantCount, slantEdgeCount;
+        private static float slantTop;
+        internal static bool SlantOff;
 
         private void BakeStamps(Map map, MapDrawLayer_WeatheringDriver driver)
         {
@@ -271,9 +296,9 @@ namespace Weathering.Render
             LayerSubMesh floorStamps = null;
 
             MapDrawLayer_WeatheringDriver.Moment moment = driver.Now();
-            float wetness, warmth, dryness;
-            WeatheringModel.ClimateOf(moment.facts, out wetness, out warmth, out dryness);
-            StampPrinter.Climate(wetness, warmth, dryness);
+            float wetness, warmth, dryness, chill;
+            WeatheringModel.ClimateOf(moment.facts, out wetness, out warmth, out dryness, out chill);
+            StampPrinter.Climate(wetness, warmth, dryness, chill);
             bool forced = WeatheringModel.Forced.HasValue;
             EdificeGrid edifices = map.edificeGrid;
             FogGrid fog = map.fogGrid;
@@ -288,6 +313,11 @@ namespace Weathering.Render
                 gridDistance = new int[width * height];
                 gridQueue = new int[width * height];
             }
+            bool slanting = !SlantOff && Tuning.Current.wallBands && WallBands.Material != null;
+            CellRect slantReach = own.ExpandedBy(2);
+            slantWalls.Clear();
+            slantCount = 0;
+            slantEdgeCount = 0;
             walls.Clear();
             wallAmounts.Clear();
             wallSides.Clear();
@@ -310,6 +340,7 @@ namespace Weathering.Render
                     }
                     if (!Weatherable.Stamped(building)) continue;
                     gridSource[index] = walls.Count;
+                    if (slanting && slantReach.Contains(cell) && PrintFacts.GraphicPrints(building.Graphic)) slantWalls.Add(walls.Count);
                     walls.Add(building);
                     wallSplit.Add(false);
                     for (int p = 0; p < Places.Count; p++)
@@ -318,6 +349,19 @@ namespace Weathering.Render
                         wallSides.Add(0);
                         wallDone.Add(false);
                     }
+                }
+            }
+            if (slantWalls.Count > 0)
+            {
+                try
+                {
+                    CollectSlants(driver, around, width, height);
+                }
+                catch (Exception e)
+                {
+                    slantCount = 0;
+                    slantEdgeCount = 0;
+                    Log.ErrorOnce("[Weathering] Reading what the walls of a mod print beyond their cells failed. They keep the marks of their cells: " + e, 0x57580009);
                 }
             }
             lap = Meter.Lap(Meter.PartScan, lap);
@@ -368,17 +412,37 @@ namespace Weathering.Render
             lap = Meter.Lap(Meter.PartObjects, lap);
             bool anyWalls = walls.Count > 0;
 
+            Material bandMaterial = Tuning.Current.wallBands ? WallBands.Material : null;
+            Material overMaterial = bandMaterial != null ? StampPrinter.OverMaterial : null;
+            bool banded = bandMaterial != null && overMaterial != null && WallBands.SootMaterial != null;
+            LayerSubMesh bandMesh = null, overMesh = null, sootMesh = null;
+
             for (int w = 0; w < walls.Count; w++)
             {
                 Building building = walls[w];
                 if (!own.Contains(building.Position)) continue;
-                int sooted = WallSoot(stamps, building, map, fog, driver, moment);
+                int sooted = WallSoot(stamps, building, map, fog, driver, moment, banded ? bandSoot : null);
+                int covered = 0;
+                if (slantCount > 0 && banded)
+                {
+                    IntVec3 at = building.Position;
+                    if (slantNear[(at.z - around.minZ) * width + (at.x - around.minX)]) covered = SlantRule.CoveredSides(slantPool, slantBoxes, slantIndex, at.x, at.z);
+                    for (int side = 0; side < 4; side++)
+                        if ((covered & (1 << side)) != 0) bandSoot[side] = 0;
+                }
+                if (banded && sooted > 0)
+                {
+                    if (sootMesh == null) sootMesh = GetSubMesh(WallBands.SootMaterial);
+                    sooted = WallBands.PrintSoot(sootMesh, building, bandSoot);
+                    bandQuads += sooted;
+                }
                 quads += sooted;
                 sootQuads += sooted;
                 bool shows = sooted > 0;
                 Split(w);
                 byte ivied = 255;
                 bool anySide = false;
+                int bandSides = 0;
                 for (int p = 0; p < Places.Count; p++)
                 {
                     if ((wallSides[w * Places.Count + p] & 15) == 0) continue;
@@ -392,21 +456,79 @@ namespace Weathering.Render
                         continue;
                     }
                     shows = true;
-                    quads += StampPrinter.Print(stamps, building, amounts, sides & 15);
+                    if (banded)
+                    {
+                        int open = sides & 15 & ~covered;
+                        for (int side = 0; side < 4; side++)
+                            if ((open & (1 << side)) != 0) bandBy[side] = amounts;
+                        bandSides |= open;
+                        quads += StampPrinter.Print(stamps, building, amounts, open, StampPrinter.Dust);
+                        if (amounts.ivy >= Channel.MinVisible)
+                        {
+                            if (overMesh == null) overMesh = GetSubMesh(overMaterial);
+                            quads += StampPrinter.Print(overMesh, building, amounts, open, StampPrinter.Ivy);
+                        }
+                    }
+                    else quads += StampPrinter.Print(stamps, building, amounts, sides & 15);
                     if (amounts.ivy < ivied) ivied = amounts.ivy;
-                    int floorSides = (sides >> 4) & (sides & 15);
+                    int floorSides = (sides >> 4) & (sides & 15) & ~covered;
                     if (floorSides == 0 || floorMaterial == null) continue;
                     if (floorStamps == null) floorStamps = GetSubMesh(floorMaterial);
                     int printed = StampPrinter.PrintSkirt(floorStamps, building, amounts, floorSides);
                     quads += printed;
                     floorQuads += printed;
                 }
+                if (banded)
+                {
+                    int corners = Weatherable.OpenCorners(building, Weatherable.ExposedSides(building)) & ~(covered >> 4);
+                    for (int c = 0; c < 4; c++)
+                    {
+                        if ((corners & (1 << c)) == 0) continue;
+                        IntVec3 across = building.Position + GenAdj.CardinalDirections[c] + GenAdj.CardinalDirections[(c + 1) & 3];
+                        Amounts amounts;
+                        int unused;
+                        Resolve(w, Weatherable.PlaceOf(map, across), driver, moment, forced, out amounts, out unused);
+                        bandBy[4 + c] = amounts;
+                    }
+                    if (bandSides != 0 || corners != 0)
+                    {
+                        if (bandMesh == null) bandMesh = GetSubMesh(bandMaterial);
+                        int printed = WallBands.Print(bandMesh, building, bandSides, corners, bandBy);
+                        quads += printed;
+                        bandQuads += printed;
+                        if (printed > 0) shows = true;
+                    }
+                }
                 if (Tuning.Current.ivy)
                 {
                     if (!anySide) ivied = NeighbourIvy(building, around, width, driver, moment, forced);
-                    if (ivied > 0) quads += StampPrinter.PrintCover(stamps, building, ivied);
+                    if (ivied > 0)
+                    {
+                        if (banded && overMesh == null) overMesh = GetSubMesh(overMaterial);
+                        quads += StampPrinter.PrintCover(banded ? overMesh : stamps, building, ivied);
+                    }
                 }
                 driver.Mark(building.thingIDNumber, shows);
+            }
+
+            for (int e = 0; e < slantEdgeCount && banded; e++)
+            {
+                SlantEdge edge = slantEdges[e];
+                float midX = (edge.ax + edge.bx) * 0.5f, midZ = (edge.az + edge.bz) * 0.5f;
+                var inner = new IntVec3(Mathf.FloorToInt(midX - edge.nx * 0.05f), 0, Mathf.FloorToInt(midZ - edge.nz * 0.05f));
+                if (!own.Contains(inner)) continue;
+                var before = new IntVec3(Mathf.FloorToInt(midX + edge.nx * 0.3f), 0, Mathf.FloorToInt(midZ + edge.nz * 0.3f));
+                if (before.InBounds(map) && fog.IsFogged(before)) continue;
+                Amounts amounts;
+                int unused;
+                Resolve(edge.owner, Weatherable.PlaceOf(map, before), driver, moment, forced, out amounts, out unused);
+                if (bandMesh == null) bandMesh = GetSubMesh(bandMaterial);
+                int printed = WallBands.PrintSlant(bandMesh, edge, slantTop + OverlayMaterials.YOffset, amounts);
+                quads += printed;
+                bandQuads += printed;
+                slantQuads += printed;
+                Building owner = walls[edge.owner];
+                if (printed > 0 && own.Contains(owner.Position)) driver.Mark(owner.thingIDNumber, true);
             }
 
             lap = Meter.Lap(Meter.PartWalls, lap);
@@ -417,6 +539,8 @@ namespace Weathering.Render
             TerrainGrid terrains = map.terrainGrid;
             CellIndices indices = map.cellIndices;
             bool anyMarked = driver.MarkedCells.Count > 0;
+            bool seams = Tuning.Current.floorSeams;
+            Func<TerrainDef, bool> leftOut = FloorFacts.LeftOut;
             foreach (IntVec3 cell in own)
             {
                 int index = (cell.z - around.minZ) * width + (cell.x - around.minX);
@@ -424,9 +548,10 @@ namespace Weathering.Render
                 int distance = anyWalls ? gridDistance[index] : -1;
                 bool nearWall = w >= 0 && distance >= 1;
                 TerrainDef terrain = terrains.TerrainAt(cell);
-                bool bridge = terrain != null && terrain.bridge;
+                bool outTop = leftOut != null && terrain != null && leftOut(terrain);
+                bool bridge = terrain != null && terrain.bridge && !outTop;
                 TerrainDef foundation = terrains.FoundationAt(cell);
-                bool founded = foundation != null && foundation.bridge;
+                bool founded = foundation != null && foundation.bridge && (leftOut == null || !leftOut(foundation));
                 if (!bridge && !founded)
                 {
                     if (anyMarked) driver.MarkCell(indices.CellToIndex(cell), false);
@@ -437,7 +562,7 @@ namespace Weathering.Render
                 bool shows = false;
                 if ((bridge || founded) && !fog.IsFogged(cell))
                 {
-                    at = roofs.Roofed(cell) ? Place.Indoor : Place.Sky;
+                    at = Weatherable.PlaceOf(map, cell);
                     self = FloorRule.Amount(WeatheringModel.Weathered(WeatheringModel.AmountsForBridge(map, cell, at, moment.facts, moment.epochTick), moment.weather, at), 1);
                     if (founded && self.Visible)
                     {
@@ -448,11 +573,11 @@ namespace Weathering.Render
                         catch (Exception e)
                         {
                             Log.ErrorOnce("[Weathering] Baking the weathering of the picture under a bridge (" + foundation.defName + ") failed. It is left out: " + e,
-                                0x575C0000 + foundation.shortHash);
+                                0x57600000 + foundation.shortHash);
                         }
                     }
                 }
-                if (!stamping || !Weatherable.IsOpenFloor(map, cell))
+                if (!stamping || outTop || !Weatherable.IsOpenFloor(map, cell))
                 {
                     if (founded) driver.MarkCell(indices.CellToIndex(cell), shows);
                     continue;
@@ -469,11 +594,13 @@ namespace Weathering.Render
                         if (near.moss > show.moss) show.moss = near.moss;
                         if (near.grime > show.grime) show.grime = near.grime;
                         if (near.dust > show.dust) show.dust = near.dust;
+                        if (near.ivy > show.ivy) show.ivy = near.ivy;
                     }
                     if (founded) driver.MarkCell(indices.CellToIndex(cell), shows || self.Visible);
                     if (!show.Visible) continue;
+                    bool inSeams = seams && (show.moss >= Channel.MinVisible || show.ivy >= Channel.MinVisible) && Seamed(cell, terrain, show);
                     if (floorStamps == null) floorStamps = GetSubMesh(floorMaterial);
-                    int laid = StampPrinter.PrintFloor(floorStamps, cell, show, Weatherable.OpenFloorSides(map, cell));
+                    int laid = StampPrinter.PrintFloor(floorStamps, cell, show, Weatherable.OpenFloorSides(map, cell), !inSeams);
                     quads += laid;
                     floorQuads += laid;
                     continue;
@@ -481,20 +608,22 @@ namespace Weathering.Render
                 if (founded) driver.MarkCell(indices.CellToIndex(cell), shows);
                 Amounts wall;
                 int sides;
-                Resolve(w, roofs.Roofed(cell) ? Place.Indoor : Place.Sky, driver, moment, forced, out wall, out sides);
+                Resolve(w, Weatherable.PlaceOf(map, cell), driver, moment, forced, out wall, out sides);
                 if (!wall.Visible) continue;
                 Amounts take = FloorRule.Amount(wall, distance);
                 if (!take.Visible) continue;
+                bool seamed = seams && (take.moss >= Channel.MinVisible || take.ivy >= Channel.MinVisible) && Seamed(cell, terrain, take);
                 if (floorStamps == null) floorStamps = GetSubMesh(floorMaterial);
-                int printed = StampPrinter.PrintFloor(floorStamps, cell, take, Weatherable.OpenFloorSides(map, cell));
+                int printed = StampPrinter.PrintFloor(floorStamps, cell, take, Weatherable.OpenFloorSides(map, cell), !seamed);
                 quads += printed;
                 floorQuads += printed;
             }
             Meter.Lap(Meter.PartFloors, lap);
         }
 
-        private static int WallSoot(LayerSubMesh stamps, Building wall, Map map, FogGrid fog, MapDrawLayer_WeatheringDriver driver, MapDrawLayer_WeatheringDriver.Moment moment)
+        private static int WallSoot(LayerSubMesh stamps, Building wall, Map map, FogGrid fog, MapDrawLayer_WeatheringDriver driver, MapDrawLayer_WeatheringDriver.Moment moment, byte[] into)
         {
+            if (into != null) into[0] = into[1] = into[2] = into[3] = 0;
             bool burned = driver.Memory.NoteBurning(wall.thingIDNumber, moment.epoch, moment.stamp, BuildingState.Burning(wall));
             if (!burned && sootSources.Count == 0 && !WeatheringModel.Forced.HasValue) return 0;
             int exposed = Weatherable.ExposedSides(wall);
@@ -507,7 +636,13 @@ namespace Weathering.Render
                 IntVec3 front = cell + GenAdj.CardinalDirections[side];
                 if (!front.InBounds(map) || fog.IsFogged(front)) continue;
                 byte soot = WeatheringModel.SootFor(wall, front, sootSources, moment.facts, moment.epochTick, burned, side + 1);
-                if (soot >= Channel.MinVisible) printed += StampPrinter.PrintSoot(stamps, wall, side, soot);
+                if (soot < Channel.MinVisible) continue;
+                if (into != null)
+                {
+                    into[side] = soot;
+                    printed++;
+                }
+                else printed += StampPrinter.PrintSoot(stamps, wall, side, soot);
             }
             return printed;
         }
@@ -540,12 +675,86 @@ namespace Weathering.Render
             return most;
         }
 
+        private void CollectSlants(MapDrawLayer_WeatheringDriver driver, CellRect around, int width, int height)
+        {
+            slantTop = 0f;
+            int cells = width * height;
+            if (slantNear.Length < cells)
+            {
+                slantNear = new bool[cells];
+                slantCells = new bool[cells];
+            }
+            bool cleared = false;
+            for (int i = 0; i < slantWalls.Count; i++)
+            {
+                int w = slantWalls[i];
+                Building wall = walls[w];
+                var linked = wall.Graphic as Graphic_Linked;
+                Material single = linked != null ? linked.MatSingleFor(wall) : null;
+                Texture atlas = single != null ? single.mainTexture : null;
+                if (atlas == null) continue;
+                IntVec3 cell = wall.Position;
+                List<LayerSubMesh> captured = driver.Capture.Capture(section, wall);
+                for (int m = 0; m < captured.Count; m++)
+                {
+                    LayerSubMesh from = captured[m];
+                    int count = from.verts.Count;
+                    if (count == 0 || count % 4 != 0 || from.material == null || from.material.mainTexture != atlas) continue;
+                    for (int v = 0; v + 3 < count; v += 4)
+                    {
+                        bool beyond = false;
+                        for (int k = 0; k < 4 && !beyond; k++)
+                        {
+                            Vector3 at = from.verts[v + k];
+                            beyond = at.x < cell.x - 0.02f || at.x > cell.x + 1.02f || at.z < cell.z - 0.02f || at.z > cell.z + 1.02f;
+                        }
+                        if (!beyond) continue;
+                        if (slantCount == slantOwners.Length)
+                        {
+                            Array.Resize(ref slantPool, slantPool.Length * 2);
+                            Array.Resize(ref slantOwners, slantOwners.Length * 2);
+                            Array.Resize(ref slantBoxes, slantBoxes.Length * 2);
+                        }
+                        if (!cleared)
+                        {
+                            Array.Clear(slantNear, 0, cells);
+                            cleared = true;
+                        }
+                        float x0 = float.MaxValue, x1 = float.MinValue, z0 = float.MaxValue, z1 = float.MinValue;
+                        for (int k = 0; k < 4; k++)
+                        {
+                            Vector3 at = from.verts[v + k];
+                            slantPool[slantCount * 8 + 2 * k] = at.x;
+                            slantPool[slantCount * 8 + 2 * k + 1] = at.z;
+                            if (at.y > slantTop) slantTop = at.y;
+                            if (at.x < x0) x0 = at.x;
+                            if (at.x > x1) x1 = at.x;
+                            if (at.z < z0) z0 = at.z;
+                            if (at.z > z1) z1 = at.z;
+                        }
+                        slantOwners[slantCount++] = w;
+                        int nearX0 = Mathf.Max(around.minX, Mathf.FloorToInt(x0 - 0.3f)), nearX1 = Mathf.Min(around.maxX, Mathf.FloorToInt(x1 + 0.3f));
+                        int nearZ0 = Mathf.Max(around.minZ, Mathf.FloorToInt(z0 - 0.3f)), nearZ1 = Mathf.Min(around.maxZ, Mathf.FloorToInt(z1 + 0.3f));
+                        for (int z = nearZ0; z <= nearZ1; z++)
+                            for (int x = nearX0; x <= nearX1; x++) slantNear[(z - around.minZ) * width + (x - around.minX)] = true;
+                    }
+                }
+            }
+            if (slantCount == 0) return;
+            for (int i = 0; i < cells; i++) slantCells[i] = gridSource[i] >= 0;
+            SlantRule.Boxes(slantPool, slantCount, slantBoxes);
+            slantIndex.Build(slantBoxes, slantCount, around.minX, around.minZ, width, height);
+            slantEdgeCount = SlantRule.Edges(slantPool, slantOwners, slantBoxes, slantCount, slantIndex,
+                new SlantRule.Cells { minX = around.minX, minZ = around.minZ, width = width, height = height, wall = slantCells }, slantEdges);
+        }
+
         private static void Split(int w)
         {
             if (wallSplit[w]) return;
-            int sky, soil, indoor;
-            Weatherable.SidesByPlace(walls[w], Weatherable.ExposedSides(walls[w]), out sky, out soil, out indoor);
+            int sky, porch, soil, indoor;
+            Weatherable.SidesByPlace(walls[w], Weatherable.ExposedSides(walls[w]), out sky, out porch, out soil, out indoor);
             wallSides[w * Places.Count + (int)Place.Sky] = sky;
+            wallSides[w * Places.Count + (int)Place.Porch] = porch;
             wallSides[w * Places.Count + (int)Place.IndoorSoil] = soil;
             wallSides[w * Places.Count + (int)Place.Indoor] = indoor;
             wallSplit[w] = true;
@@ -570,6 +779,78 @@ namespace Weathering.Render
             wallAmounts[slot] = amounts;
             wallSides[slot] = sides;
             wallDone[slot] = true;
+        }
+
+        private bool Seamed(IntVec3 cell, TerrainDef terrain, Amounts take)
+        {
+            bool seamed = false, drew = false;
+            try
+            {
+                seamed = EmitSeams(cell, terrain, take, out drew);
+            }
+            catch (Exception e)
+            {
+                Log.ErrorOnce("[Weathering] Baking the moss in the seams of a floor (" + terrain.defName + ") failed. It keeps the marks it had: " + e,
+                    0x57620000 + terrain.shortHash);
+            }
+            if (drew)
+            {
+                quads++;
+                floorQuads++;
+                seamQuads++;
+            }
+            return seamed;
+        }
+
+        private bool EmitSeams(IntVec3 cell, TerrainDef terrain, Amounts take, out bool drew)
+        {
+            drew = false;
+            Material material = null;
+            Texture2D picture = FloorFacts.Picture(terrain);
+            if (picture != null)
+            {
+                MapCache.Entry entry = MapCache.GetSeams(picture);
+                if (entry.state == MapCache.State.Ready)
+                {
+                    if (!entry.plain) material = entry.material;
+                }
+                else if (entry.state != MapCache.State.Failed)
+                {
+                    waiting = true;
+                    return false;
+                }
+            }
+            bool own = material != null;
+            if (!own) material = FloorPlain.Material;
+            if (material == null) return false;
+            int ivyStep = FloorRule.SeamIvyStep(take.ivy);
+            if (take.moss < Channel.MinVisible && ivyStep == 0) return true;
+            if (!own) plainQuads++;
+            LayerSubMesh target = GetSubMesh(material);
+            float y = AltitudeLayer.Floor.AltitudeFor();
+            var color = new Color32(take.moss, 0, 0, 0);
+            float push = 2f * ivyStep;
+            const float part = 1f / FloorSeamGenerator.CellsPerPicture;
+            float u0 = (cell.x % FloorSeamGenerator.CellsPerPicture) * part, u1 = u0 + part;
+            float v0 = (cell.z % FloorSeamGenerator.CellsPerPicture) * part, v1 = v0 + part;
+            int first = target.verts.Count;
+            target.verts.Add(new Vector3(cell.x, y, cell.z));
+            target.verts.Add(new Vector3(cell.x, y, cell.z + 1));
+            target.verts.Add(new Vector3(cell.x + 1, y, cell.z + 1));
+            target.verts.Add(new Vector3(cell.x + 1, y, cell.z));
+            target.uvs.Add(new Vector3(u0, v0 + push, 0f));
+            target.uvs.Add(new Vector3(u0, v1 + push, 0f));
+            target.uvs.Add(new Vector3(u1, v1 + push, 0f));
+            target.uvs.Add(new Vector3(u1, v0 + push, 0f));
+            for (int k = 0; k < 4; k++) target.colors.Add(color);
+            target.tris.Add(first);
+            target.tris.Add(first + 1);
+            target.tris.Add(first + 2);
+            target.tris.Add(first);
+            target.tris.Add(first + 2);
+            target.tris.Add(first + 3);
+            drew = true;
+            return true;
         }
 
         private bool EmitProps(Map map, TerrainGrid terrains, IntVec3 cell, TerrainDef foundation, Amounts amounts)

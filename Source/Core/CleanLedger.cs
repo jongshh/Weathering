@@ -33,6 +33,11 @@ namespace Weathering.Core
             return restoredTick >= 0 && restoredTick > spawnTick ? restoredTick : spawnTick;
         }
 
+        internal static bool CountsFromRestore(int tick, int restoredTick)
+        {
+            return restoredTick >= 0 && restoredTick >= tick;
+        }
+
         internal int From(int id, int spawnTick)
         {
             int tick;

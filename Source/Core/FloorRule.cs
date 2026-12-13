@@ -4,6 +4,21 @@ namespace Weathering.Core
     {
         internal const int Radius = 5;
 
+        internal const float SeamIvyShare = 0.25f;
+
+        internal static byte SeamIvy(byte ivy)
+        {
+            return (byte)(ivy * SeamIvyShare + 0.5f);
+        }
+
+        internal static int SeamIvyStep(byte ivy)
+        {
+            byte shown = SeamIvy(ivy);
+            if (shown < Channel.MinVisible) return 0;
+            int step = (shown * 16 + 127) / 255;
+            return step < 1 ? 1 : step;
+        }
+
         internal static Amounts Amount(Amounts wall, int distance)
         {
             if (distance < 1 || distance > Radius) return default(Amounts);

@@ -5,6 +5,7 @@ namespace Weathering.Core
     internal static class OutlineMapGenerator
     {
         internal const int Version = 10;
+        internal const int MarksVersion = 1;
 
         internal const byte Never = 255;
         internal const byte ToneBase = 204;
@@ -16,10 +17,11 @@ namespace Weathering.Core
         internal const float MossDepth = 0.17f;
         internal const float StainDepth = 0.14f;
 
-        internal static MapImage Generate(MapImage source, AtlasLayout layout, float pixelsPerCell, bool mirrored = false)
+        internal static MapImage Generate(MapImage source, AtlasLayout layout, float pixelsPerCell, bool mirrored = false, float most = 1f, int marks = 0,
+            bool mossOnly = false)
         {
             int width = source.Width, height = source.Height;
-            var map = new MapImage(width, height);
+            var map = new MapImage(width, height, Scratch.Bytes(width * height * 4));
             byte[] rgba = map.Rgba;
             for (int i = 0; i < rgba.Length; i += 4)
             {
@@ -34,7 +36,10 @@ namespace Weathering.Core
             {
                 int x0, y0, w, h;
                 TileRect(layout, tile, width, height, out x0, out y0, out w, out h);
-                if (w >= 4 && h >= 4) Tile(source, map, x0, y0, w, h, pixelsPerCell, tile, mirrored, !layout.IsAtlas);
+                if (w < 4 || h < 4) continue;
+                int mark = Scratch.Mark();
+                Tile(source, map, x0, y0, w, h, pixelsPerCell, tile, mirrored, !layout.IsAtlas, most, marks, mossOnly);
+                Scratch.Release(mark);
             }
             return map;
         }
@@ -58,10 +63,11 @@ namespace Weathering.Core
             if (y0 + h > height) h = height - y0;
         }
 
-        private static void Tile(MapImage source, MapImage map, int x0, int y0, int w, int h, float ppc, int tile, bool mirrored, bool borderIsOutline)
+        private static void Tile(MapImage source, MapImage map, int x0, int y0, int w, int h, float ppc, int tile, bool mirrored, bool borderIsOutline, float most, int marks,
+            bool mossOnly)
         {
-            var outside = new bool[w * h];
-            bool[] own = mirrored ? new bool[w * h] : null;
+            var outside = Scratch.Bools(w * h);
+            bool[] own = mirrored ? Scratch.Bools(w * h) : null;
             bool any = false;
             for (int y = 0; y < h; y++)
             {
@@ -83,20 +89,23 @@ namespace Weathering.Core
             float thickest = 0f;
             for (int i = 0; i < depth.Length; i++)
                 if (!outside[i] && depth[i] < DistanceField.Far && depth[i] > thickest) thickest = depth[i];
-            float slight = Math.Min(1f, 0.55f * thickest / (MossDepth * ppc));
+            float slight = Math.Min(most, 0.55f * thickest / (MossDepth * ppc));
             if (slight < 0.1f) slight = 0.1f;
             float lump = slight < 0.35f ? 0.35f : slight;
 
-            var moss = new float[w * h];
-            var stain = new float[w * h];
-            var rust = new float[w * h];
-            var tone = new byte[w * h];
+            var moss = Scratch.Floats(w * h);
+            float[] stain = mossOnly ? null : Scratch.Floats(w * h);
+            float[] rust = mossOnly ? null : Scratch.Floats(w * h);
+            var tone = Scratch.Bytes(w * h);
             for (int i = 0; i < moss.Length; i++)
             {
                 moss[i] = 2f;
+                tone[i] = ToneBase;
+            }
+            for (int i = 0; !mossOnly && i < stain.Length; i++)
+            {
                 stain[i] = 2f;
                 rust[i] = 2f;
-                tone[i] = ToneBase;
             }
             uint shape = 2166136261U;
             for (int i = 0; i < outside.Length; i++) shape = (shape ^ (outside[i] ? 1U : 0U)) * 16777619U;
@@ -145,8 +154,19 @@ namespace Weathering.Core
                 }
             }
 
+            bool[] blank = outside;
+            if (own != null && !mossOnly)
+            {
+                blank = Scratch.Bools(w * h);
+                for (int i = 0; i < blank.Length; i++) blank[i] = !own[i];
+            }
+            var shade = new Shade();
+            float[] surface = mossOnly ? null : Surfaces(source, x0, y0, w, h, blank, depth, ppc, salt, shade);
+
+            if (marks != 0 && !mossOnly) PictureMarks(source, x0, y0, w, h, outside, blank, depth, ppc, salt, slight, lump, shade, surface, borderIsOutline, stain, rust);
+
             float stainStep = Math.Max(3f, 0.085f * ppc);
-            for (int gy = 0; gy * stainStep < h; gy++)
+            for (int gy = 0; marks == 0 && !mossOnly && gy * stainStep < h; gy++)
             {
                 for (int gx = 0; gx * stainStep < w; gx++)
                 {
@@ -165,7 +185,7 @@ namespace Weathering.Core
             }
 
             float rustStep = Math.Max(2f, 0.028f * ppc);
-            for (int gy = 0; gy * rustStep < h; gy++)
+            for (int gy = 0; marks == 0 && !mossOnly && gy * rustStep < h; gy++)
             {
                 for (int gx = 0; gx * rustStep < w; gx++)
                 {
@@ -183,13 +203,6 @@ namespace Weathering.Core
 
             float sandReach = Math.Max(deep * 1.05f + 1f, Math.Min(thickest, 0.45f * ppc));
             float drift = 0.26f * ppc, grain = Math.Max(3f, 0.11f * ppc);
-            bool[] blank = outside;
-            if (own != null)
-            {
-                blank = new bool[w * h];
-                for (int i = 0; i < blank.Length; i++) blank[i] = !own[i];
-            }
-            float[] surface = Surfaces(source, x0, y0, w, h, blank, depth, ppc, salt);
 
             for (int y = 0; y < h; y++)
             {
@@ -199,8 +212,16 @@ namespace Weathering.Core
                     if (own != null && !own[i]) continue;
                     int o = map.Offset(x0 + x, y0 + y);
                     map.Rgba[o] = ToByte(moss[i]);
-                    map.Rgba[o + 1] = ToByte(stain[i]);
-                    map.Rgba[o + 2] = rust[i] <= 1f ? RustByte(rust[i]) : outside[i] ? Neither : SurfaceByte(surface[i]);
+                    if (mossOnly)
+                    {
+                        map.Rgba[o + 1] = Never;
+                        map.Rgba[o + 2] = Neither;
+                    }
+                    else
+                    {
+                        map.Rgba[o + 1] = ToByte(stain[i]);
+                        map.Rgba[o + 2] = rust[i] <= 1f ? RustByte(rust[i]) : outside[i] ? Neither : SurfaceByte(surface[i]);
+                    }
                     if (outside[i])
                     {
                         map.Rgba[o + 3] = SandNever;
@@ -262,11 +283,12 @@ namespace Weathering.Core
 
         internal const float SurfaceSpread = 0.10f;
 
-        private static float[] Surfaces(MapImage source, int x0, int y0, int w, int h, bool[] outside, float[] depth, float ppc, int salt)
+        private static float[] Surfaces(MapImage source, int x0, int y0, int w, int h, bool[] outside, float[] depth, float ppc, int salt, Shade shade)
         {
-            var when = new float[w * h];
-            var light = new float[w * h];
-            var mass = new float[w * h];
+            var when = Scratch.Floats(w * h);
+            var light = Scratch.Floats(w * h);
+            shade.light = light;
+            var mass = Scratch.Floats(w * h);
             for (int y = 0; y < h; y++)
             {
                 for (int x = 0; x < w; x++)
@@ -280,7 +302,7 @@ namespace Weathering.Core
                 }
             }
             int radius = Math.Max(1, (int)(0.018f * ppc * 0.9f + 0.5f));
-            var spare = new float[w * h];
+            var spare = Scratch.Floats(w * h);
             for (int pass = 0; pass < 3; pass++)
             {
                 Box(light, spare, w, h, radius);
@@ -306,6 +328,8 @@ namespace Weathering.Core
             float low = Level(counts, counted, 0.15f), high = Level(counts, counted, 0.88f);
             float spread = high - low;
             float drift = 0.26f * ppc, grain = Math.Max(3f, 0.11f * ppc);
+            shade.spread = spread;
+            shade.told = spread >= SurfaceSpread;
 
             if (spread < SurfaceSpread)
             {
@@ -333,7 +357,7 @@ namespace Weathering.Core
             float middle = low + 0.55f * spread, half = 0.18f * Math.Max(spread, 0.05f);
             int apart = Math.Max(2, (int)(0.028f * ppc + 0.5f)), reach = Math.Max(3, (int)(0.075f * ppc + 0.5f));
             float scale = Math.Max(spread, 0.15f);
-            var foot = new float[w * h];
+            var foot = Scratch.Floats(w * h);
             for (int x = 0; x < w; x++)
             {
                 float carried = 0f;
@@ -364,6 +388,191 @@ namespace Weathering.Core
                 }
             }
             return when;
+        }
+
+        private sealed class Shade
+        {
+            internal float[] light;
+            internal float spread;
+            internal bool told;
+        }
+
+        internal const float LineReach = 0.10f, PlateFree = 0.60f, PlateKept = 0.88f, SandLate = 0.62f;
+
+        private static void PictureMarks(MapImage source, int x0, int y0, int w, int h, bool[] outside, bool[] blank, float[] depth, float ppc, int salt,
+            float slight, float lump, Shade shade, float[] surface, bool borderIsOutline, float[] stain, float[] rust)
+        {
+            int n = w * h;
+            float scale = Math.Max(shade.spread, 0.15f);
+            var sharp = Scratch.Floats(n);
+            var wide = Scratch.Floats(n);
+            var mass = Scratch.Floats(n);
+            var spare = Scratch.Floats(n);
+            for (int y = 0; y < h; y++)
+            {
+                for (int x = 0; x < w; x++)
+                {
+                    int i = y * w + x;
+                    if (blank[i]) continue;
+                    int o = source.Offset(x0 + x, y0 + y);
+                    sharp[i] = (0.299f * source.Rgba[o] + 0.587f * source.Rgba[o + 1] + 0.114f * source.Rgba[o + 2]) / 255f;
+                    wide[i] = sharp[i];
+                    mass[i] = 1f;
+                }
+            }
+            int around = Math.Max(2, (int)(0.05f * ppc + 0.5f));
+            for (int pass = 0; pass < 2; pass++)
+            {
+                Box(wide, spare, w, h, around);
+                Box(mass, spare, w, h, around);
+            }
+            var crease = Scratch.Floats(n);
+            var seam = Scratch.Floats(n);
+            var line = Scratch.Bools(n);
+            bool anyLine = false;
+            int apart = Math.Max(2, (int)(0.028f * ppc + 0.5f));
+            float[] light = shade.light;
+            for (int y = 0; y < h; y++)
+            {
+                for (int x = 0; x < w; x++)
+                {
+                    int i = y * w + x;
+                    if (blank[i] || mass[i] <= 0.05f) continue;
+                    float inner = Smooth(0.035f * ppc, 0.07f * ppc, depth[i]);
+                    if (inner <= 0f) continue;
+                    crease[i] = inner * Smooth(0.12f, 0.30f, (wide[i] / mass[i] - sharp[i]) / scale);
+                    if (shade.told)
+                    {
+                        float across = 0f;
+                        if (x - apart >= 0 && x + apart < w && !blank[i - apart] && !blank[i + apart])
+                            across = Math.Abs(light[i + apart] - light[i - apart]);
+                        if (y - apart >= 0 && y + apart < h && !blank[i - apart * w] && !blank[i + apart * w])
+                            across = Math.Max(across, Math.Abs(light[i + apart * w] - light[i - apart * w]));
+                        seam[i] = inner * Smooth(0.20f, 0.45f, across / scale);
+                    }
+                    line[i] = crease[i] > 0.5f || seam[i] > 0.6f;
+                    anyLine |= line[i];
+                }
+            }
+            float[] nearLine = anyLine ? DistanceField.Compute(line, w, h) : null;
+            float patch = 0.42f * ppc;
+            float reach = LineReach * ppc * lump;
+
+            float fine = Math.Max(3f, 0.07f * ppc), mottle = Math.Max(3f, 0.055f * ppc);
+            for (int y = 0; y < h; y++)
+            {
+                for (int x = 0; x < w; x++)
+                {
+                    int i = y * w + x;
+                    if (outside[i]) continue;
+                    float gathers = 1f - Patch(x, y, patch * 0.55f, salt + 2);
+                    if (crease[i] > 0.15f) Put(stain, i, 0.06f + 0.50f * (1f - crease[i]) + 0.30f * gathers);
+                    float beside = nearLine != null && nearLine[i] < reach ? 1f - nearLine[i] / reach : 0f;
+                    if (beside > 0f) Put(stain, i, 1.05f - 0.40f * beside + 0.35f * gathers);
+                    Put(stain, i, 0.74f + 1.30f * (1f - Patch(x, y, 0.30f * ppc, salt + 7)) + 0.10f * (Patch(x, y, fine, salt + 8) - 0.5f));
+
+                    float along = Math.Max(seam[i], 0.9f * crease[i]);
+                    if (along > 0.5f) Put(rust, i, 0.15f + 0.30f * (1f - along) + 1.10f * (1f - Patch(x, y, patch * 0.6f, salt + 3)));
+                    float plate = 0.65f * Patch(x, y, 0.17f * ppc, salt + 13) + 0.35f * Patch(x, y, mottle, salt + 14);
+                    float moment;
+                    if (surface[i] > SandLate)
+                    {
+                        if (plate <= PlateFree) continue;
+                        moment = 0.30f + 0.67f * (1f - plate) / (1f - PlateFree);
+                    }
+                    else
+                    {
+                        if (plate <= PlateKept) continue;
+                        moment = 0.60f + 0.37f * (1f - plate) / (1f - PlateKept);
+                    }
+                    Put(rust, i, moment - 0.12f * beside);
+                }
+            }
+
+            Runs(w, h, outside, borderIsOutline, ppc, salt, slight, lump, stain);
+
+            float stainStep = Math.Max(3f, 0.085f * ppc);
+            float stainDeep = StainDepth * ppc * slight;
+            int under = Math.Max(1, (int)(stainDeep + 1.5f));
+            for (int gy = 0; gy * stainStep < h; gy++)
+            {
+                for (int gx = 0; gx * stainStep < w; gx++)
+                {
+                    uint hash = Hash.Mix(gx * 7919 + salt + 21, gy * 104729 + 23);
+                    float px = (gx + Unit(hash, 0)) * stainStep, py = (gy + Unit(hash, 8)) * stainStep;
+                    int ix = (int)px, iy = (int)py;
+                    if (ix >= w || iy >= h || outside[iy * w + ix]) continue;
+                    float stainAt = depth[iy * w + ix];
+                    if (stainAt > stainDeep) continue;
+                    bool grounded = iy - under < 0 ? borderIsOutline : outside[(iy - under) * w + ix];
+                    float t = 0.28f + 1.30f * (1f - Patch(px, py, patch * 0.55f, salt + 2)) + 0.12f * (stainAt / stainDeep) + 0.08f * (Unit(hash, 16) - 0.5f)
+                        - (grounded ? 0.22f : 0f);
+                    if (t > 0.97f) continue;
+                    if (t < 0.02f) t = 0.02f;
+                    Disc(w, h, outside, stain, null, px, py, (0.045f + 0.045f * Unit(hash, 24)) * ppc * lump, t, false);
+                }
+            }
+
+            float rustStep = Math.Max(2f, 0.028f * ppc);
+            for (int gy = 0; gy * rustStep < h; gy++)
+            {
+                for (int gx = 0; gx * rustStep < w; gx++)
+                {
+                    uint hash = Hash.Mix(gx * 7919 + salt + 41, gy * 104729 + 43);
+                    if (Unit(hash, 4) > 0.45f) continue;
+                    float px = (gx + Unit(hash, 0)) * rustStep, py = (gy + Unit(hash, 8)) * rustStep;
+                    int ix = (int)px, iy = (int)py;
+                    if (ix >= w || iy >= h || outside[iy * w + ix]) continue;
+                    if (depth[iy * w + ix] > 0.055f * ppc * slight) continue;
+                    float t = 0.08f + 0.95f * (1f - Patch(px, py, patch * 0.6f, salt + 3)) + 0.08f * (Unit(hash, 16) - 0.5f);
+                    if (t > 0.97f) continue;
+                    if (t < 0.02f) t = 0.02f;
+                    Disc(w, h, outside, rust, null, px, py, (0.010f + 0.016f * Unit(hash, 24)) * ppc, t, false);
+                }
+            }
+        }
+
+        internal static void Runs(int w, int h, bool[] outside, bool borderIsOutline, float ppc, int salt, float slight, float lump, float[] stain)
+        {
+            float patch = 0.42f * ppc;
+            float slot = Math.Max(4f, 0.075f * ppc);
+            for (int s = 0; s * slot < w; s++)
+            {
+                uint hash = Hash.Mix(s * 7919 + salt + 61, 67);
+                if (Unit(hash, 0) > 0.55f) continue;
+                float cx = (s + Unit(hash, 8)) * slot;
+                float half = Math.Max(1f, (0.012f + 0.020f * Unit(hash, 16)) * ppc * lump);
+                float length = Math.Max(3f, (0.10f + 0.26f * Unit(hash, 24)) * ppc * Math.Max(slight, 0.35f));
+                for (int x = Math.Max(0, (int)(cx - half)); x < w && x + 0.5f <= cx + half; x++)
+                {
+                    float off = Math.Abs(x + 0.5f - cx) / half;
+                    bool above = borderIsOutline;
+                    for (int y = h - 1; y >= 0; y--)
+                    {
+                        if (outside[y * w + x])
+                        {
+                            above = true;
+                            continue;
+                        }
+                        if (!above) continue;
+                        above = false;
+                        float first = 0.10f + 0.60f * (1f - Patch(cx, y, patch, salt + 12));
+                        for (int k = 0; k < length && y - k >= 0 && !outside[(y - k) * w + x]; k++)
+                        {
+                            float down = k / length;
+                            if (off > 1f - 0.75f * down) break;
+                            Put(stain, (y - k) * w + x, first + 0.55f * down);
+                        }
+                    }
+                }
+            }
+        }
+
+        private static void Put(float[] when, int i, float t)
+        {
+            if (t > 0.97f) return;
+            if (t < 0.02f) t = 0.02f;
+            if (t < when[i]) when[i] = t;
         }
 
         private static void Box(float[] values, float[] spare, int w, int h, int radius)
@@ -415,7 +624,7 @@ namespace Weathering.Core
         private static float[] DepthFromBorderToo(bool[] outside, int w, int h, bool right)
         {
             int pw = w + 2, ph = h + 2;
-            var padded = new bool[pw * ph];
+            var padded = Scratch.Bools(pw * ph);
             for (int y = 0; y < ph; y++)
                 for (int x = 0; x < pw; x++)
                 {
@@ -424,7 +633,7 @@ namespace Weathering.Core
                     else padded[y * pw + x] = outside[(y - 1) * w + (x - 1)];
                 }
             float[] wide = DistanceField.Compute(padded, pw, ph);
-            var depth = new float[w * h];
+            var depth = Scratch.Floats(w * h);
             for (int y = 0; y < h; y++)
                 for (int x = 0; x < w; x++)
                     depth[y * w + x] = wide[(y + 1) * pw + (x + 1)];

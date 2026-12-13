@@ -14,6 +14,14 @@ namespace Weathering.Upkeep
         private bool[] cells;
         private int count;
         private CellBoolDrawer drawer;
+        private bool wanted;
+        private int drawnFrame = -1;
+        internal static long Drawn;
+
+        internal bool HasDrawer
+        {
+            get { return drawer != null; }
+        }
 
         internal RestoreZone(Map map)
         {
@@ -63,13 +71,31 @@ namespace Weathering.Upkeep
         internal void MarkForDraw()
         {
             if (map != Find.CurrentMap || Find.ScreenshotModeHandler.Active) return;
-            if (drawer == null) drawer = new CellBoolDrawer(this, map.Size.x, map.Size.z, Queue, Opacity);
-            drawer.MarkForDraw();
+            wanted = true;
         }
 
         internal void Update()
         {
-            if (drawer != null) drawer.CellBoolDrawerUpdate();
+            if (!wanted) return;
+            wanted = false;
+            Draw();
+        }
+
+        internal void DrawNow()
+        {
+            if (count <= 0 || Find.ScreenshotModeHandler.Active) return;
+            Draw();
+        }
+
+        private void Draw()
+        {
+            int frame = Time.frameCount;
+            if (drawnFrame == frame) return;
+            drawnFrame = frame;
+            if (drawer == null) drawer = new CellBoolDrawer(this, map.Size.x, map.Size.z, Queue, Opacity);
+            drawer.MarkForDraw();
+            drawer.CellBoolDrawerUpdate();
+            Drawn++;
         }
 
         internal void ExposeData()
