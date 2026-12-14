@@ -140,6 +140,13 @@ namespace Weathering.Core
             if (sink != null) sink.Deferred();
         }
 
+        internal static void Restart()
+        {
+            frameTicks = 0;
+            frameBakeTicks = 0;
+            frameBakes = 0;
+        }
+
         internal static void NextFrame(float frameSeconds)
         {
             MeterSink sink = Sink;

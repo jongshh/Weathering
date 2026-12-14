@@ -53,8 +53,47 @@ namespace Weathering.Render
         {
         }
 
+        internal Map OwnMap { get { return Map; } }
+
+        private bool prepareAsked;
+
         public override void Regenerate()
         {
+            if (prepareAsked) return;
+            prepareAsked = true;
+            try
+            {
+                MapPreparation.Ask(this);
+            }
+            catch (Exception e)
+            {
+                Log.ErrorOnce("[Weathering] Asking for the weathering of a map to be prepared while it loads failed. It is made during play instead: " + e, 0x5758000A);
+            }
+        }
+
+        internal void BakeEverySection()
+        {
+            Map map = Map;
+            SectionLayer_Weathering.BakeNow = true;
+            try
+            {
+                map.mapDrawer.RegenerateLayerNow(typeof(SectionLayer_Weathering));
+                if (LinkTiles.Pending)
+                {
+                    while (LinkTiles.ReadOne()) { }
+                    map.mapDrawer.RegenerateLayerNow(typeof(SectionLayer_Weathering));
+                }
+            }
+            finally
+            {
+                SectionLayer_Weathering.BakeNow = false;
+            }
+        }
+
+        internal void BakedEverySection()
+        {
+            rebake.Clear();
+            queued.Clear();
         }
 
         private bool listening;
@@ -186,6 +225,21 @@ namespace Weathering.Render
 
         internal readonly HashSet<int> MarkedCells = new HashSet<int>();
 
+        private byte[] floorShown;
+
+        internal byte[] FloorShownGrid()
+        {
+            int size = Map.cellIndices.NumGridCells;
+            if (floorShown == null || floorShown.Length != size) floorShown = new byte[size];
+            return floorShown;
+        }
+
+        internal byte FloorShownAt(int index)
+        {
+            byte[] shown = floorShown;
+            return shown != null && index >= 0 && index < shown.Length ? shown[index] : (byte)0;
+        }
+
         internal void MarkCell(int index, bool shows)
         {
             if (shows) MarkedCells.Add(index);
@@ -194,8 +248,13 @@ namespace Weathering.Render
 
         internal void RestoredAt(IntVec3 cell)
         {
-            MarkedCells.Remove(Map.cellIndices.CellToIndex(cell));
-            PutOff(cell);
+            int index = Map.cellIndices.CellToIndex(cell);
+            MarkedCells.Remove(index);
+            if (floorShown != null && index >= 0 && index < floorShown.Length) floorShown[index] = 0;
+            CellRect around = CellRect.SingleCell(cell).ExpandedBy(1).ClipInsideMap(Map);
+            for (int z = around.minZ / Section.Size; z <= around.maxZ / Section.Size; z++)
+                for (int x = around.minX / Section.Size; x <= around.maxX / Section.Size; x++)
+                    PutOff(new IntVec3(x * Section.Size, 0, z * Section.Size));
         }
 
         internal void Restored(Building building)
@@ -213,6 +272,7 @@ namespace Weathering.Render
         {
             Marked.Clear();
             MarkedCells.Clear();
+            if (floorShown != null) Array.Clear(floorShown, 0, floorShown.Length);
             Realtime.Changed();
         }
 

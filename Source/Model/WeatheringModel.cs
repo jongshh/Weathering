@@ -38,7 +38,7 @@ namespace Weathering.Model
             return PlaceRule.Owned(owner, tuning) && PlaceRule.Allowed(place, AirlessOverride ?? facts.airless, UndergroundOverride ?? facts.underground, tuning);
         }
 
-        internal static Amounts AmountsFor(Building building, Place place, MapFacts facts, int epochTick)
+        internal static Amounts AmountsFor(Building building, Place place, MapFacts facts, int epochTick, int notBefore = -1)
         {
             Tuning tuning = Tuning.Current;
             if (!tuning.enabled) return default(Amounts);
@@ -55,10 +55,11 @@ namespace Weathering.Model
                 if (!tuning.dust) amounts.dust = 0;
                 if (!tuning.ivy) amounts.ivy = 0;
                 if (!Allowed(place, Weatherable.OwnerOf(building), facts)) amounts = default(Amounts);
+                if (notBefore > epochTick) amounts = default(Amounts);
             }
             else
             {
-                amounts = AmountModel.Compute(InputFor(building, place, facts, epochTick), tuning);
+                amounts = AmountModel.Compute(InputFor(building, place, facts, epochTick, notBefore), tuning);
             }
             Func<Building, Amounts, Amounts> adjust = Adjust;
             return adjust != null ? adjust(building, amounts) : amounts;
@@ -362,7 +363,7 @@ namespace Weathering.Model
             chill = ChillOverride ?? (WarmthOverride.HasValue || facts == null ? 0f : facts.chill);
         }
 
-        internal static AmountInput InputFor(Building building, Place place, MapFacts facts, int epochTick)
+        internal static AmountInput InputFor(Building building, Place place, MapFacts facts, int epochTick, int notBefore = -1)
         {
             int spawned = facts.SpawnTick(building);
             Owner owner = Weatherable.OwnerOf(building);
@@ -374,6 +375,12 @@ namespace Weathering.Model
             {
                 ancient = false;
                 age = facts.SettlementDays() + Schedule.AgeDays(epochTick, facts.generationTick) + added;
+            }
+            if (notBefore >= 0 && (ancient || start > 0f || spawned < notBefore))
+            {
+                ancient = false;
+                start = 0f;
+                age = Schedule.AgeDays(epochTick, notBefore);
             }
             MaterialFactors made = MaterialOf(building);
             int landed = MapFacts.GrowthTick(building);

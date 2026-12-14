@@ -144,6 +144,45 @@ namespace Weathering.Render
             WeighAgain();
         }
 
+        internal int AskAll(Map map)
+        {
+            nextSearch = 0;
+            searchAt = 0;
+            searchWhole = true;
+            found.Clear();
+            Search(map, Time.frameCount);
+            FogGrid fog = map.fogGrid;
+            int asked = 0;
+            for (int i = 0; i < slots.Count; i++)
+            {
+                Slot slot = slots[i];
+                Building thing = slot.thing;
+                if (thing == null || !thing.Spawned || thing.Map != map || fog.IsFogged(thing.Position)) continue;
+                try
+                {
+                    LookAt(thing, slot.door);
+                    TurretTopPlane top;
+                    if (slot.turret != null && Weatherable.HasTurretTop(thing) && TurretFacts.Top(slot.turret, out top))
+                        MapFor(top.material, Mathf.Max(0.01f, top.size * top.size), false);
+                    if (Weatherable.HasParts(thing))
+                    {
+                        turning.Clear();
+                        SpinnerFacts.Planes(thing, turning);
+                        Action<Building, List<MovingPlane>> told = Described.Planes;
+                        if (told != null) told(thing, turning);
+                        for (int p = 0; p < turning.Count; p++) MapFor(turning[p].material, Mathf.Max(0.01f, turning[p].cells), false);
+                    }
+                    asked++;
+                }
+                catch (Exception e)
+                {
+                    Fail(thing, e);
+                }
+            }
+            stale = true;
+            return asked;
+        }
+
         internal void Forget(int id)
         {
             stale = true;

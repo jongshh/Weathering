@@ -9,6 +9,8 @@ namespace Weathering.Upkeep
         private readonly Game game;
         private Dictionary<int, int> inFlight = new Dictionary<int, int>();
         private List<IntVec3> zoneInFlight = new List<IntVec3>();
+        private List<IntVec3> floorInFlightCells = new List<IntVec3>();
+        private List<int> floorInFlightTicks = new List<int>();
         private HashSet<int> startOwned = new HashSet<int>();
         private bool startNoted;
         private static GameComponent_WeatheringUpkeep last;
@@ -41,6 +43,16 @@ namespace Weathering.Upkeep
         internal List<IntVec3> ZoneInFlight
         {
             get { return zoneInFlight; }
+        }
+
+        internal List<IntVec3> FloorInFlightCells
+        {
+            get { return floorInFlightCells; }
+        }
+
+        internal List<int> FloorInFlightTicks
+        {
+            get { return floorInFlightTicks; }
         }
 
         internal HashSet<int> StartOwned
@@ -86,6 +98,22 @@ namespace Weathering.Upkeep
             if (Scribe.mode != LoadSaveMode.Saving && inFlight == null) inFlight = new Dictionary<int, int>();
             if (Scribe.mode != LoadSaveMode.Saving || zoneInFlight.Count > 0) Scribe_Collections.Look(ref zoneInFlight, "zoneInFlight", LookMode.Value);
             if (Scribe.mode != LoadSaveMode.Saving && zoneInFlight == null) zoneInFlight = new List<IntVec3>();
+            bool floorsAboard = floorInFlightCells.Count > 0 && floorInFlightCells.Count == floorInFlightTicks.Count;
+            if (Scribe.mode != LoadSaveMode.Saving || floorsAboard)
+            {
+                Scribe_Collections.Look(ref floorInFlightCells, "floorInFlightCells", LookMode.Value);
+                Scribe_Collections.Look(ref floorInFlightTicks, "floorInFlightTicks", LookMode.Value);
+            }
+            if (Scribe.mode != LoadSaveMode.Saving)
+            {
+                if (floorInFlightCells == null) floorInFlightCells = new List<IntVec3>();
+                if (floorInFlightTicks == null) floorInFlightTicks = new List<int>();
+                if (floorInFlightCells.Count != floorInFlightTicks.Count)
+                {
+                    floorInFlightCells.Clear();
+                    floorInFlightTicks.Clear();
+                }
+            }
             Scribe_Values.Look(ref startNoted, "startNoted", false);
             if (Scribe.mode != LoadSaveMode.Saving || startOwned.Count > 0) Scribe_Collections.Look(ref startOwned, "startOwned", LookMode.Value);
             if (Scribe.mode != LoadSaveMode.Saving && startOwned == null) startOwned = new HashSet<int>();

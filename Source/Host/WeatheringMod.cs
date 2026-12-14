@@ -49,6 +49,7 @@ namespace Weathering.Host
             MapFacts.ShipOrigin = MapComponent_WeatheringUpkeep.ShipOrigin;
             MapFacts.ShipLanded = MapComponent_WeatheringUpkeep.ShipLanded;
             MapFacts.BridgeLaidTick = MapComponent_WeatheringUpkeep.BridgeLaidTick;
+            MapFacts.FloorLaidTick = MapComponent_WeatheringUpkeep.FloorLaidTick;
             MapFacts.OwnedAtStart = GameComponent_WeatheringUpkeep.OwnedAtStart;
             MapFacts.StartDegree = ScenPart_StartWeathering.OfGame;
             MapFacts.GeneratedUpTo = MapComponent_WeatheringUpkeep.GeneratedUpTo;

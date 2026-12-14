@@ -35,6 +35,7 @@ namespace Weathering.Render
             public string identity, sourcePath;
             public bool tried;
             public bool late;
+            public long askedAt;
         }
 
         private struct Staged
@@ -93,18 +94,37 @@ namespace Weathering.Render
             public bool needSource;
             public Exception error;
             public Exception cacheError;
+            public long doneAt;
         }
 
-        private const int MaxWorking = 2;
+        private static int maxWorking = PrepRule.PlayWorkers;
         private static readonly Stack<Scratch> scratches = new Stack<Scratch>();
         private const long MostScratch = 24L * 1024L * 1024L;
         private static bool lent;
         private const int RetireFrames = 4;
+        private const int RetireMost = 16;
         private const double BusyFrameMs = 0.3;
         private const int MaxSkipped = 3;
         private const int FramePixels = 48 * 1024;
         private static int skipped;
         private const int TrimEveryWrites = 32;
+
+        internal static long WorkMakeTicks, WorkDiskTicks, WorkTicks, WaitTicks, LagTicks, FirstAsked, LastReady, MadePixels;
+        internal static int WorkMade, WorkRead, Asked, BusySkips;
+
+        internal static void ResetTiming()
+        {
+            WorkMakeTicks = WorkDiskTicks = WorkTicks = WaitTicks = LagTicks = FirstAsked = LastReady = MadePixels = 0;
+            WorkMade = WorkRead = Asked = BusySkips = 0;
+        }
+
+        private static void Asking(Entry entry)
+        {
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            entry.askedAt = now;
+            Asked++;
+            if (FirstAsked == 0) FirstAsked = now;
+        }
 
         internal static string Folder;
 
@@ -182,8 +202,8 @@ namespace Weathering.Render
             int capMb = Tuning.Current.cacheCapMb;
             const int most = 16;
             var running = new List<Task<Result>>();
-            var lanes = new Task[MaxWorking];
-            var laneScratch = new Scratch[MaxWorking];
+            var lanes = new Task[PrepRule.PlayWorkers];
+            var laneScratch = new Scratch[PrepRule.PlayWorkers];
             int lane = 0;
             var spoken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < pictures.Count; i++)
@@ -286,6 +306,7 @@ namespace Weathering.Render
             if (packedMaps.TryGetValue(source, out entry)) return entry;
             entry = new Entry { source = source, layout = layout, pixelsPerCell = pixelsPerCell, packed = true, state = State.Queued };
             packedMaps[source] = entry;
+            Asking(entry);
             queued.Enqueue(entry);
             return entry;
         }
@@ -297,6 +318,7 @@ namespace Weathering.Render
             if (kind.TryGetValue(source, out entry)) return entry;
             entry = new Entry { source = source, layout = layout, pixelsPerCell = pixelsPerCell, mirrored = mirrored, state = State.Queued };
             kind[source] = entry;
+            Asking(entry);
             queued.Enqueue(entry);
             return entry;
         }
@@ -313,14 +335,8 @@ namespace Weathering.Render
 
         internal static void Pump()
         {
-            int frame = Time.frameCount;
             long lap = Meter.LapStart();
-            for (int i = retired.Count - 1; i >= 0; i--)
-            {
-                if (frame - retired[i].Key < RetireFrames) continue;
-                if (retired[i].Value != null) UnityEngine.Object.Destroy(retired[i].Value);
-                retired.RemoveAt(i);
-            }
+            RetireDue(RetireMost);
 
             if (!pagesLost && LostAPage()) GiveUpPages();
             lap = Meter.Lap(Meter.PartRetire, lap);
@@ -328,7 +344,11 @@ namespace Weathering.Render
             Meter.TakeReservation(Meter.ForCache);
             if ((Meter.FrameMs >= BusyFrameMs || Meter.ReservedFor(Meter.ForStill)) && skipped < MaxSkipped + 2)
             {
-                if (HasWork() && ++skipped >= MaxSkipped) Meter.Reserve(Meter.ForCache);
+                if (HasWork())
+                {
+                    BusySkips++;
+                    if (++skipped >= MaxSkipped) Meter.Reserve(Meter.ForCache);
+                }
                 return;
             }
             skipped = 0;
@@ -396,7 +416,7 @@ namespace Weathering.Render
                 load += weight;
             }
             lap = Meter.Lap(Meter.PartUpload, lap);
-            while (working.Count < MaxWorking && queued.Count > 0)
+            while (working.Count < maxWorking && queued.Count > 0)
             {
                 Entry next = queued.Peek();
                 int weight = next.seams ? 0 : Pixels(next);
@@ -406,6 +426,96 @@ namespace Weathering.Render
             }
             if (lent && working.Count == 0 && queued.Count == 0 && fresh.Count == 0 && staged.Count == 0 && !Preparing()) LetGo();
             Meter.Lap(Meter.PartRead, lap);
+        }
+
+        private static void RetireDue(int most)
+        {
+            int frame = Time.frameCount;
+            int done = 0;
+            for (int i = retired.Count - 1; i >= 0 && done < most; i--)
+            {
+                if (frame - retired[i].Key < RetireFrames) continue;
+                if (retired[i].Value != null) UnityEngine.Object.Destroy(retired[i].Value);
+                retired.RemoveAt(i);
+                done++;
+            }
+        }
+
+        internal static bool Drain(double ms, int workers)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            maxWorking = Math.Max(PrepRule.PlayWorkers, workers);
+            RetireDue(int.MaxValue);
+            if (!pagesLost && LostAPage()) GiveUpPages();
+            SettleStaged();
+            while (clock.Elapsed.TotalMilliseconds < ms)
+            {
+                bool did = SparePage();
+                while (LinkTiles.ReadOne())
+                {
+                    if (!LinkTiles.Pending) ReadyVersion++;
+                    did = true;
+                }
+                for (int i = 0; i < working.Count;)
+                {
+                    Entry entry = working[i];
+                    if (!entry.job.IsCompleted)
+                    {
+                        i++;
+                        continue;
+                    }
+                    working.RemoveAt(i);
+                    Finish(entry);
+                    did = true;
+                }
+                while (fresh.Count > 0 && clock.Elapsed.TotalMilliseconds < ms)
+                {
+                    Fresh piece = fresh.Dequeue();
+                    if (piece.pixels != null)
+                    {
+                        if (piece.entry.source == null)
+                        {
+                            Retire(piece.map);
+                            continue;
+                        }
+                        piece.map.SetPixels32(piece.pixels);
+                        piece.pixels = null;
+                    }
+                    Upload(piece);
+                    did = true;
+                }
+                while (working.Count < maxWorking && queued.Count > 0 && clock.Elapsed.TotalMilliseconds < ms)
+                {
+                    Start(queued.Dequeue());
+                    did = true;
+                }
+                if (did) continue;
+                if (working.Count == 0) break;
+                var jobs = new Task[working.Count];
+                for (int i = 0; i < jobs.Length; i++) jobs[i] = working[i].job;
+                int left = (int)Math.Ceiling(ms - clock.Elapsed.TotalMilliseconds);
+                if (left <= 0 || Task.WaitAny(jobs, left) < 0) break;
+            }
+            SettleStaged();
+            return Left > 0 || LinkTiles.Pending;
+        }
+
+        private static void SettleStaged()
+        {
+            for (int n = staged.Count; n > 0; n--) Settle(staged.Dequeue());
+        }
+
+        internal static int Left
+        {
+            get { return queued.Count + working.Count + fresh.Count + staged.Count; }
+        }
+
+        internal static void EndDrain()
+        {
+            maxWorking = PrepRule.PlayWorkers;
+            lock (scratches)
+                while (scratches.Count > maxWorking) scratches.Pop();
+            if (lent && working.Count == 0 && queued.Count == 0 && fresh.Count == 0 && staged.Count == 0 && !Preparing()) LetGo();
         }
 
         private static bool Preparing()
@@ -430,7 +540,7 @@ namespace Weathering.Render
         {
             if (scratch.Held > MostScratch) return;
             lock (scratches)
-                if (scratches.Count < MaxWorking) scratches.Push(scratch);
+                if (scratches.Count < maxWorking) scratches.Push(scratch);
         }
 
         private static int Pixels(Entry entry)
@@ -442,7 +552,7 @@ namespace Weathering.Render
         private static bool HasWork()
         {
             if (staged.Count > 0 || fresh.Count > 0 || LinkTiles.Pending) return true;
-            if (queued.Count > 0 && working.Count < MaxWorking) return true;
+            if (queued.Count > 0 && working.Count < maxWorking) return true;
             for (int i = 0; i < working.Count; i++)
                 if (working[i].job.IsCompleted) return true;
             return false;
@@ -476,6 +586,7 @@ namespace Weathering.Render
                     unchecked((int)0x57580100 ^ entry.source.name.GetHashCode()));
                 return;
             }
+            if (entry.askedAt != 0) WaitTicks += System.Diagnostics.Stopwatch.GetTimestamp() - entry.askedAt;
             AtlasLayout layout = entry.layout;
             string folder = Folder;
             int capMb = Tuning.Current.cacheCapMb;
@@ -584,20 +695,29 @@ namespace Weathering.Render
         {
             var result = new Result();
             Scratch.Use(scratch);
+            long began = System.Diagnostics.Stopwatch.GetTimestamp();
             try
             {
                 ulong key = seams ? CacheKey.OfSeams(source) : CacheKey.OfOutline(source, layout, pixelsPerCell, mirrored, marks);
                 string path = folder != null ? Path.Combine(folder, CacheKey.FileName(key)) : null;
                 MapImage map = null;
-                if (path != null && CacheFile.TryRead(path, key, out map, out result.cacheError))
+                long lap = System.Diagnostics.Stopwatch.GetTimestamp();
+                bool found = path != null && CacheFile.TryRead(path, key, out map, out result.cacheError);
+                System.Threading.Interlocked.Add(ref WorkDiskTicks, System.Diagnostics.Stopwatch.GetTimestamp() - lap);
+                if (found)
                 {
+                    System.Threading.Interlocked.Increment(ref WorkRead);
                     result.fromDisk = true;
                     try { File.SetLastWriteTimeUtc(path, DateTime.UtcNow); } catch (Exception e) { result.cacheError = e; }
                 }
                 else
                 {
                     bool any;
+                    lap = System.Diagnostics.Stopwatch.GetTimestamp();
                     map = seams ? FloorSeamGenerator.Generate(source, out any) : OutlineMapGenerator.Generate(source, layout, pixelsPerCell, mirrored, 1f, marks);
+                    System.Threading.Interlocked.Add(ref WorkMakeTicks, System.Diagnostics.Stopwatch.GetTimestamp() - lap);
+                    System.Threading.Interlocked.Increment(ref WorkMade);
+                    System.Threading.Interlocked.Add(ref MadePixels, (long)source.Width * source.Height);
                     if (path != null)
                     {
                         try
@@ -642,6 +762,8 @@ namespace Weathering.Render
             {
                 Scratch.Use(null);
                 PixelBuffers.Give(source.Rgba);
+                result.doneAt = System.Diagnostics.Stopwatch.GetTimestamp();
+                System.Threading.Interlocked.Add(ref WorkTicks, result.doneAt - began);
             }
             return result;
         }
@@ -650,6 +772,7 @@ namespace Weathering.Render
         {
             Result result = entry.job.IsFaulted ? new Result { error = entry.job.Exception } : entry.job.Result;
             entry.job = null;
+            if (result.doneAt != 0) LagTicks += System.Diagnostics.Stopwatch.GetTimestamp() - result.doneAt;
             if (result.cacheError != null)
                 Log.WarningOnce("[Weathering] The disk cache of weathering maps could not be read or written. Maps are made again instead: " + result.cacheError,
                     unchecked((int)0x57580201));
@@ -737,6 +860,7 @@ namespace Weathering.Render
             entry.state = State.Ready;
             if (fromDisk) FromDisk++; else Generated++;
             ReadyVersion++;
+            LastReady = System.Diagnostics.Stopwatch.GetTimestamp();
         }
 
         private static bool Settle(Staged piece)
@@ -782,6 +906,7 @@ namespace Weathering.Render
                 OnPages++;
                 if (piece.fromDisk) FromDisk++; else Generated++;
                 ReadyVersion++;
+                LastReady = System.Diagnostics.Stopwatch.GetTimestamp();
                 return true;
             }
             entry.uMin = PagePacker.Border / (float)piece.width;

@@ -15,6 +15,9 @@ namespace Weathering.Upkeep
         private readonly CleanLedger ledger = new CleanLedger();
         private readonly ShipLedger ship = new ShipLedger();
         private readonly CleanLedger bridges = new CleanLedger();
+        private readonly FloorAges floors = new FloorAges();
+        private byte[] savedFloors;
+        private int autoCellCursor;
         private int generatedUpTo = -1;
         private RestoreZone zone;
         private int autoCursor;
@@ -58,6 +61,42 @@ namespace Weathering.Upkeep
             get { return bridges.Count; }
         }
 
+        internal int FloorCount
+        {
+            get { return floors.Count; }
+        }
+
+        internal static bool LaidFloor(TerrainDef terrain)
+        {
+            return terrain != null && terrain.IsFloor && !terrain.bridge;
+        }
+
+        internal static bool Restorable(Map map, IntVec3 cell)
+        {
+            if (map == null || !cell.InBounds(map)) return false;
+            Func<TerrainDef, bool> leftOut = FloorFacts.LeftOut;
+            TerrainDef foundation = map.terrainGrid.FoundationAt(cell);
+            if (foundation != null && foundation.bridge && (leftOut == null || !leftOut(foundation))) return true;
+            TerrainDef top = map.terrainGrid.TerrainAt(cell);
+            return LaidFloor(top) && (leftOut == null || !leftOut(top));
+        }
+
+        internal static int FloorLaidTick(Map map, IntVec3 cell)
+        {
+            MapComponent_WeatheringUpkeep component = For(map);
+            return component != null && component.floors.Count > 0 ? component.floors.TickOf(map.cellIndices.CellToIndex(cell)) : -1;
+        }
+
+        internal void PutFloors(CellRect area, int tick)
+        {
+            int size = map.cellIndices.NumGridCells;
+            foreach (IntVec3 cell in area)
+            {
+                if (!cell.InBounds(map) || !LaidFloor(map.terrainGrid.TerrainAt(cell))) continue;
+                floors.Put(map.cellIndices.CellToIndex(cell), tick, size);
+            }
+        }
+
         internal RestoreZone Zone
         {
             get { return zone ?? (zone = new RestoreZone(map)); }
@@ -98,6 +137,43 @@ namespace Weathering.Upkeep
             orders.pausedUntil = now + AutoRule.AfterFailureTicks;
             Log.ErrorOnce("[Weathering] Restore jobs keep ending undone, one after another (the last: " + condition + " on " + thing.def.defName
                 + "). Another mod may be ending or redirecting the job. The mod's own restore orders now wait an hour of game time whenever this happens.", 0x57580904);
+        }
+
+        internal static bool AutoWantedCell(Map map, IntVec3 cell)
+        {
+            MapComponent_WeatheringUpkeep component = For(map);
+            return component != null && AutoRestore.WantedCell(map, component.zone, component.autoOrders, cell);
+        }
+
+        internal static void CellJobEnded(Map map, IntVec3 cell, JobCondition condition, bool byHand)
+        {
+            MapComponent_WeatheringUpkeep component = For(map);
+            if (component == null || map == null || !cell.InBounds(map)) return;
+            AutoOrders orders = component.autoOrders;
+            if (condition == JobCondition.Succeeded)
+            {
+                orders.failsInRow = 0;
+                return;
+            }
+            if (condition != JobCondition.Incompletable && condition != JobCondition.Errored && condition != JobCondition.ErroredPather) return;
+            if (byHand) return;
+            int index = map.cellIndices.CellToIndex(cell);
+            DesignationDef def = UpkeepDefs.BridgeDesignation;
+            bool ordered = orders.HasCell(index);
+            if (!ordered && (def == null || map.designationManager.DesignationAt(cell, def) == null)) return;
+            int now = Find.TickManager.TicksGame;
+            if (ordered) orders.RemoveCell(index);
+            orders.SetAsideCell(index, now, AutoRule.AfterFailureTicks);
+            if (++orders.failsInRow < AutoRule.MostFailures) return;
+            orders.failsInRow = 0;
+            orders.pausedUntil = now + AutoRule.AfterFailureTicks;
+            Log.ErrorOnce("[Weathering] Restore jobs keep ending undone, one after another (the last: " + condition + " on a floor cell). Another mod may be ending or redirecting the job. The mod's own restore orders now wait an hour of game time whenever this happens.", 0x57580909);
+        }
+
+        internal static bool SetAsideCell(Map map, IntVec3 cell)
+        {
+            MapComponent_WeatheringUpkeep component = For(map);
+            return component != null && component.autoOrders.IsSetAsideCell(map.cellIndices.CellToIndex(cell), Find.TickManager.TicksGame);
         }
 
         internal static bool SetAside(Thing thing)
@@ -172,20 +248,24 @@ namespace Weathering.Upkeep
                 if (map == null || !cell.InBounds(map)) return;
                 TerrainDef foundation = map.terrainGrid.FoundationAt(cell);
                 int index = map.cellIndices.CellToIndex(cell);
-                if (foundation != null && foundation.bridge)
+                bool bridge = foundation != null && foundation.bridge;
+                if (bridge)
                 {
                     if (bridges.TickOf(index) < 0) bridges.Set(index, Find.TickManager.TicksGame);
                 }
-                else
+                else if (bridges.Count > 0) bridges.Remove(index);
+                bool floor = LaidFloor(map.terrainGrid.TerrainAt(cell));
+                if (floor && !GravshipPlacementUtility.placingGravship) floors.Set(index, Find.TickManager.TicksGame, map.cellIndices.NumGridCells);
+                if (!bridge)
                 {
-                    if (bridges.Count > 0) bridges.Remove(index);
                     DesignationDef order = UpkeepDefs.BridgeDesignation;
                     if (order != null && map.designationManager != null) map.designationManager.TryRemoveDesignation(cell, order);
+                    autoOrders.RemoveCell(index);
                 }
             }
             catch (Exception e)
             {
-                Log.ErrorOnce("[Weathering] Noting a bridge failed. Its age counts from when the map was made: " + e, 0x57580703);
+                Log.ErrorOnce("[Weathering] Noting a bridge or a floor failed. Its age counts from when the map was made: " + e, 0x57580703);
             }
         }
 
@@ -251,6 +331,7 @@ namespace Weathering.Upkeep
                 if (taking == null || inFlight == null || ReferenceEquals(flight, taking)) return;
                 flight = taking;
                 NoteZone(taking);
+                NoteFloors(taking);
                 inFlight.Clear();
                 MapFacts facts = MapFacts.Read(map);
                 foreach (Thing thing in taking.Things)
@@ -274,6 +355,7 @@ namespace Weathering.Upkeep
             if (building == null || !GravshipPlacementUtility.placingGravship) return;
             Spawns++;
             PlaceZone(building);
+            PlaceFloors(building);
             Dictionary<int, int> inFlight = InFlight();
             int origin;
             if (inFlight == null || !inFlight.TryGetValue(building.thingIDNumber, out origin)) return;
@@ -335,6 +417,77 @@ namespace Weathering.Upkeep
             {
                 LastFailure = e.ToString();
                 Log.ErrorOnce("[Weathering] Putting down the restore zone of a landing gravship failed. The zone is not on this map: " + e, 0x57580705);
+            }
+        }
+
+        internal static int LastFloorsNoted = -1, LastFloorsPlaced = -1;
+
+        private void NoteFloors(Gravship taking)
+        {
+            try
+            {
+                GameComponent_WeatheringUpkeep kept = GameComponent_WeatheringUpkeep.Now;
+                if (kept == null) return;
+                List<IntVec3> cells = kept.FloorInFlightCells;
+                List<int> ticks = kept.FloorInFlightTicks;
+                cells.Clear();
+                ticks.Clear();
+                LastFloorsNoted = 0;
+                LastFloorsPlaced = -1;
+                IntVec3 from = taking.originalPosition;
+                Rot4 turned = taking.Rotation;
+                var back = new Rot4((4 - turned.AsInt) % 4);
+                foreach (IntVec3 key in taking.Foundations.Keys)
+                {
+                    IntVec3 local = turned == Rot4.North ? key : PrefabUtility.GetAdjustedLocalPosition(key, back);
+                    IntVec3 cell = from + local;
+                    if (!cell.InBounds(map)) continue;
+                    cells.Add(local);
+                    int tick = floors.TickOf(map.cellIndices.CellToIndex(cell));
+                    ticks.Add(tick);
+                    if (tick >= 0) LastFloorsNoted++;
+                }
+            }
+            catch (Exception e)
+            {
+                LastFailure = e.ToString();
+                Log.ErrorOnce("[Weathering] Noting the ages of the floors on a gravship at takeoff failed. They count as laid when the ship lands: " + e, 0x57580706);
+            }
+        }
+
+        private void PlaceFloors(Building building)
+        {
+            try
+            {
+                GameComponent_WeatheringUpkeep kept = GameComponent_WeatheringUpkeep.Now;
+                if (kept == null || kept.FloorInFlightCells.Count == 0) return;
+                Gravship landing = Find.CurrentGravship;
+                if (landing == null) return;
+                Dictionary<Thing, PositionData.Data> placements = landing.ThingPlacements;
+                PositionData.Data placed;
+                if (placements == null || !placements.TryGetValue(building, out placed)) return;
+                IntVec3 root = building.Position - placed.local;
+                Rot4 turned = landing.Rotation;
+                List<IntVec3> cells = kept.FloorInFlightCells;
+                List<int> ticks = kept.FloorInFlightTicks;
+                int size = map.cellIndices.NumGridCells;
+                int put = 0;
+                for (int i = 0; i < cells.Count && i < ticks.Count; i++)
+                {
+                    IntVec3 cell = root + PrefabUtility.GetAdjustedLocalPosition(cells[i], turned);
+                    if (!cell.InBounds(map)) continue;
+                    int tick = ticks[i];
+                    floors.Put(map.cellIndices.CellToIndex(cell), LaidFloor(map.terrainGrid.TerrainAt(cell)) ? tick : -1, size);
+                    if (tick >= 0) put++;
+                }
+                LastFloorsPlaced = put;
+                cells.Clear();
+                ticks.Clear();
+            }
+            catch (Exception e)
+            {
+                LastFailure = e.ToString();
+                Log.ErrorOnce("[Weathering] Putting down the ages of the floors of a landing gravship failed. They count as laid when the ship landed: " + e, 0x57580707);
             }
         }
 
@@ -464,10 +617,18 @@ namespace Weathering.Upkeep
                 int cells = map.cellIndices.NumGridCells;
                 for (int index = 0; index < cells; index++)
                 {
-                    TerrainDef foundation = map.terrainGrid.FoundationAt(map.cellIndices.IndexToCell(index));
-                    if (foundation == null || !foundation.bridge) continue;
-                    bridges.Set(index, now);
-                    count++;
+                    IntVec3 cell = map.cellIndices.IndexToCell(index);
+                    TerrainDef foundation = map.terrainGrid.FoundationAt(cell);
+                    if (foundation != null && foundation.bridge)
+                    {
+                        bridges.Set(index, now);
+                        count++;
+                    }
+                    if (LaidFloor(map.terrainGrid.TerrainAt(cell)))
+                    {
+                        floors.Set(index, now, cells);
+                        count++;
+                    }
                 }
             }
             autoOrders.Clear();
@@ -508,7 +669,12 @@ namespace Weathering.Upkeep
             }
             try
             {
-                if (!drivenFromOutside) AutoRestore.Step(map, zone, autoOrders, ref autoCursor, Find.TickManager.TicksGame);
+                if (!drivenFromOutside)
+                {
+                    int now = Find.TickManager.TicksGame;
+                    AutoRestore.Step(map, zone, autoOrders, ref autoCursor, now);
+                    AutoRestore.StepCells(map, zone, autoOrders, ref autoCellCursor, now);
+                }
             }
             catch (Exception e)
             {
@@ -543,12 +709,25 @@ namespace Weathering.Upkeep
             RestoreGizmo.Key();
         }
 
-        internal void RestoreBridge(IntVec3 cell)
+        internal void RestoreCell(IntVec3 cell)
         {
             if (map == null || !cell.InBounds(map)) return;
+            int index = map.cellIndices.CellToIndex(cell);
+            int now = Find.TickManager.TicksGame;
+            bool done = false;
             TerrainDef foundation = map.terrainGrid.FoundationAt(cell);
-            if (foundation == null || !foundation.bridge) return;
-            bridges.Set(map.cellIndices.CellToIndex(cell), Find.TickManager.TicksGame);
+            if (foundation != null && foundation.bridge)
+            {
+                bridges.Set(index, now);
+                done = true;
+            }
+            if (LaidFloor(map.terrainGrid.TerrainAt(cell)))
+            {
+                floors.Set(index, now, map.cellIndices.NumGridCells);
+                done = true;
+            }
+            autoOrders.RemoveCell(index);
+            if (!done) return;
             MapDrawLayer_WeatheringDriver driver = MapDrawLayer_WeatheringDriver.For(map);
             if (driver != null) driver.RestoredAt(cell);
         }
@@ -616,6 +795,12 @@ namespace Weathering.Upkeep
                     }
                 }
                 savedBridges = bridges.ToSave(lying);
+                savedFloors = null;
+                if (floors.Count > 0)
+                {
+                    TerrainGrid terrains = map.terrainGrid;
+                    savedFloors = floors.ToBytes(i => LaidFloor(terrains.TerrainAt(i)));
+                }
                 savedChunks = null;
                 savedStripped = null;
                 if (Tuning.Current.looseChunks)
@@ -646,6 +831,13 @@ namespace Weathering.Upkeep
             Scribe_Collections.Look(ref savedLandings, "shipLanded", LookMode.Value, LookMode.Value);
             Scribe_Collections.Look(ref savedBridges, "bridgeLaid", LookMode.Value, LookMode.Value);
             Scribe_Values.Look(ref generatedUpTo, "generatedUpTo", -1);
+            if (Scribe.mode != LoadSaveMode.Saving || savedFloors != null) DataExposeUtility.LookByteArray(ref savedFloors, "floorLaid");
+            if (Scribe.mode == LoadSaveMode.LoadingVars)
+            {
+                if (!floors.FromBytes(savedFloors, map.cellIndices.NumGridCells))
+                    Log.ErrorOnce("[Weathering] The ages of the floors in this save do not fit the map. They count from when the map was made.", 0x57580708);
+                savedFloors = null;
+            }
             if (Scribe.mode != LoadSaveMode.Saving || savedChunks != null) Scribe_Collections.Look(ref savedChunks, "chunkPlaced", LookMode.Value, LookMode.Value);
             if (Scribe.mode != LoadSaveMode.Saving || savedStripped != null) Scribe_Collections.Look(ref savedStripped, "corpseStripped", LookMode.Value, LookMode.Value);
             if (Scribe.mode == LoadSaveMode.LoadingVars || (Scribe.mode == LoadSaveMode.Saving && zone != null)) Zone.ExposeData();
@@ -665,6 +857,7 @@ namespace Weathering.Upkeep
                 savedOrigins = null;
                 savedLandings = null;
                 savedBridges = null;
+                savedFloors = null;
                 savedChunks = null;
                 savedStripped = null;
             }

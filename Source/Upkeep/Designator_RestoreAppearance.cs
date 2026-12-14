@@ -42,16 +42,15 @@ namespace Weathering.Upkeep
             List<Thing> here = map.thingGrid.ThingsListAt(c);
             for (int i = 0; i < here.Count; i++)
                 if (CanDesignateThing(here[i]).Accepted) return true;
-            if (CanDesignateBridge(map, c)) return true;
+            if (CanDesignateGround(map, c)) return true;
             return "WX_RestoreNothing".Translate();
         }
 
-        private static bool CanDesignateBridge(Map map, IntVec3 c)
+        internal static bool CanDesignateGround(Map map, IntVec3 c)
         {
             DesignationDef def = UpkeepDefs.BridgeDesignation;
             if (!UpkeepSwitch.Enabled || def == null) return false;
-            TerrainDef foundation = map.terrainGrid.FoundationAt(c);
-            if (foundation == null || !foundation.bridge) return false;
+            if (!MapComponent_WeatheringUpkeep.Restorable(map, c)) return false;
             MapDrawLayer_WeatheringDriver driver = MapDrawLayer_WeatheringDriver.For(map);
             if (driver == null || !driver.MarkedCells.Contains(map.cellIndices.CellToIndex(c))) return false;
             return map.designationManager.DesignationAt(c, def) == null;
@@ -76,7 +75,7 @@ namespace Weathering.Upkeep
             List<Thing> here = map.thingGrid.ThingsListAt(c);
             for (int i = 0; i < here.Count; i++)
                 if (CanDesignateThing(here[i]).Accepted) DesignateThing(here[i]);
-            if (CanDesignateBridge(map, c)) map.designationManager.AddDesignation(new Designation(c, UpkeepDefs.BridgeDesignation, null));
+            if (CanDesignateGround(map, c)) map.designationManager.AddDesignation(new Designation(c, UpkeepDefs.BridgeDesignation, null));
         }
 
         public override void DesignateThing(Thing t)

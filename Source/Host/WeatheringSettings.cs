@@ -24,7 +24,7 @@ namespace Weathering.Host
         public bool softMarks = true;
         public int mossStyle = 1;
         public bool floorSeams = true;
-        public bool floorOwned;
+        public bool floorOwned = true;
         public bool floorOthers = true;
         public bool wallBands = true;
         public bool ivy = true;
@@ -103,7 +103,7 @@ namespace Weathering.Host
             Scribe_Values.Look(ref ivy, "ivy", true);
             Scribe_Values.Look(ref mossStyle, "mossStyle", 1);
             Scribe_Values.Look(ref floorSeams, "floorSeams", true);
-            Scribe_Values.Look(ref floorOwned, "floorOwned", false);
+            Scribe_Values.Look(ref floorOwned, "floorOwned", true);
             Scribe_Values.Look(ref floorOthers, "floorOthers", true);
             Scribe_Values.Look(ref wallBands, "wallBands", true);
             Scribe_Values.Look(ref ivyStrength, "ivyStrength", IvyStrengthDefault);

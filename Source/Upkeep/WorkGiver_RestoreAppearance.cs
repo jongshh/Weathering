@@ -20,7 +20,7 @@ namespace Weathering.Upkeep
             DesignationDef def = UpkeepDefs.Designation, bridge = UpkeepDefs.BridgeDesignation;
             if (def != null && designations.AnySpawnedDesignationOfDef(def)) return false;
             MapComponent_WeatheringUpkeep record = MapComponent_WeatheringUpkeep.For(pawn.Map);
-            if (record != null && record.Auto.Count > 0) return false;
+            if (record != null && (record.Auto.Count > 0 || record.Auto.CellCount > 0)) return false;
             return bridge == null || !designations.AnySpawnedDesignationOfDef(bridge);
         }
 
@@ -30,12 +30,37 @@ namespace Weathering.Upkeep
             if (def == null) yield break;
             foreach (Designation designation in pawn.Map.designationManager.SpawnedDesignationsOfDef(def))
                 yield return designation.target.Cell;
+            MapComponent_WeatheringUpkeep record = MapComponent_WeatheringUpkeep.For(pawn.Map);
+            if (record == null) yield break;
+            AutoOrders orders = record.Auto;
+            if (orders.CellCount == 0) yield break;
+            int now = Find.TickManager.TicksGame;
+            if (orders.pausedUntil > now && orders.pausedUntil - now <= AutoRule.AfterFailureTicks) yield break;
+            Danger danger = MaxPathDanger(pawn);
+            CellIndices indices = pawn.Map.cellIndices;
+            for (int i = 0; i < orders.CellCount; i++)
+            {
+                int index = orders.CellAt(i);
+                IntVec3 cell = indices.IndexToCell(index);
+                if (cell.IsForbidden(pawn) || !pawn.CanReach(cell, PathEndMode.Touch, danger))
+                {
+                    orders.PassedCell(index, now);
+                    continue;
+                }
+                orders.TakeableCell(index);
+                yield return cell;
+            }
         }
 
         public override bool HasJobOnCell(Pawn pawn, IntVec3 c, bool forced = false)
         {
             DesignationDef def = UpkeepDefs.BridgeDesignation;
-            if (def == null || pawn.Map.designationManager.DesignationAt(c, def) == null) return false;
+            if (def == null) return false;
+            if (pawn.Map.designationManager.DesignationAt(c, def) == null)
+            {
+                if (!MapComponent_WeatheringUpkeep.AutoWantedCell(pawn.Map, c)) return false;
+                if (!forced && MapComponent_WeatheringUpkeep.SetAsideCell(pawn.Map, c)) return false;
+            }
             if (c.IsForbidden(pawn)) return false;
             if (!pawn.CanReach(c, PathEndMode.Touch, forced ? Danger.Deadly : MaxPathDanger(pawn))) return false;
             return !JobDriver_RestoreAppearance.TakenByAnother(pawn.Map, c, pawn);

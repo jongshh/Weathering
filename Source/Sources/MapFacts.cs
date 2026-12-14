@@ -140,6 +140,8 @@ namespace Weathering.Sources
 
         internal static Func<Map, IntVec3, int> BridgeLaidTick;
 
+        internal static Func<Map, IntVec3, int> FloorLaidTick;
+
         internal static Func<Building, int> ShipOrigin;
 
         internal static Func<Building, int> ShipLanded;

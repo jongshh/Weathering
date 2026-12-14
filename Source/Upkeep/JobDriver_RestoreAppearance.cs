@@ -84,13 +84,21 @@ namespace Weathering.Upkeep
                 System.Action<Pawn, LocalTargetInfo, JobCondition, int> ended = Ended;
                 if (ended != null) ended(pawn, job.targetA, condition, Find.TickManager.TicksGame - began);
                 if (claimed != null) MapComponent_WeatheringUpkeep.JobEnded(claimed, here, condition, job.playerForced);
+                else if (onCell) MapComponent_WeatheringUpkeep.CellJobEnded(here, cell, condition, job.playerForced);
                 Pawn who;
                 if (claimed != null && working.TryGetValue(claimed.thingIDNumber, out who) && who == pawn) working.Remove(claimed.thingIDNumber);
                 if (claimedCell >= 0L && workingCells.TryGetValue(claimedCell, out who) && who == pawn) workingCells.Remove(claimedCell);
             });
             if (onCell)
             {
-                if (def != null) this.FailOnCellMissingDesignation(TargetIndex.A, def);
+                AddEndCondition(delegate
+                {
+                    if (job.ignoreDesignations) return JobCondition.Ongoing;
+                    Map at = pawn.Map;
+                    if (at == null) return JobCondition.Incompletable;
+                    if (def != null && at.designationManager.DesignationAt(cell, def) != null) return JobCondition.Ongoing;
+                    return MapComponent_WeatheringUpkeep.AutoWantedCell(at, cell) ? JobCondition.Ongoing : JobCondition.Incompletable;
+                });
                 yield return Toils_Goto.GotoCell(TargetIndex.A, PathEndMode.Touch);
             }
             else
@@ -135,7 +143,7 @@ namespace Weathering.Upkeep
                     Map at = pawn.Map;
                     if (at == null) return;
                     MapComponent_WeatheringUpkeep noted = MapComponent_WeatheringUpkeep.For(at);
-                    if (noted != null) noted.RestoreBridge(cell);
+                    if (noted != null) noted.RestoreCell(cell);
                     if (def != null) at.designationManager.TryRemoveDesignation(cell, def);
                     return;
                 }

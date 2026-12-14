@@ -16,6 +16,8 @@ namespace Weathering.Render
         internal int looseQuads;
         internal int partQuads;
         internal static bool LendAll;
+
+        internal static bool AgelessFloors;
         internal int floorQuads;
         internal int seamQuads;
         internal int plainQuads;
@@ -269,6 +271,7 @@ namespace Weathering.Render
         private static readonly List<Amounts> wallAmounts = new List<Amounts>();
         private static readonly List<int> wallSides = new List<int>();
         private static readonly List<bool> wallDone = new List<bool>();
+        private static readonly Dictionary<long, Amounts> sinceAmounts = new Dictionary<long, Amounts>();
         private static readonly List<bool> wallSplit = new List<bool>();
         private static int[] gridSource = new int[0], gridNearest = new int[0], gridDistance = new int[0], gridQueue = new int[0];
         private static readonly List<SootSource> sootSources = new List<SootSource>();
@@ -323,6 +326,7 @@ namespace Weathering.Render
             wallAmounts.Clear();
             wallSides.Clear();
             wallDone.Clear();
+            sinceAmounts.Clear();
             wallSplit.Clear();
             for (int z = around.minZ; z <= around.maxZ; z++)
             {
@@ -476,7 +480,19 @@ namespace Weathering.Render
                     if (floorSides == 0 || floorMaterial == null) continue;
                     if (!LendAll && !FloorRule.Lends(Weatherable.OwnerOf(building), Tuning.Current.floorOwned, Tuning.Current.floorOthers)) continue;
                     if (floorStamps == null) floorStamps = GetSubMesh(floorMaterial);
-                    int printed = StampPrinter.PrintSkirt(floorStamps, building, amounts, floorSides);
+                    Func<Map, IntVec3, int> footLaid = AgelessFloors ? null : MapFacts.FloorLaidTick;
+                    int printed = 0;
+                    if (footLaid == null) printed = StampPrinter.PrintSkirt(floorStamps, building, amounts, floorSides);
+                    else
+                    {
+                        for (int side = 0; side < 4; side++)
+                        {
+                            if ((floorSides & (1 << side)) == 0) continue;
+                            int laid = footLaid(map, building.Position + GenAdj.CardinalDirections[side]);
+                            Amounts foot = laid >= 0 ? Since(w, (Place)p, amounts, laid, moment) : amounts;
+                            if (foot.Visible) printed += StampPrinter.PrintSkirt(floorStamps, building, foot, 1 << side);
+                        }
+                    }
                     quads += printed;
                     floorQuads += printed;
                 }
@@ -545,9 +561,14 @@ namespace Weathering.Render
             bool anyMarked = driver.MarkedCells.Count > 0;
             bool seams = Tuning.Current.floorSeams;
             Func<TerrainDef, bool> leftOut = FloorFacts.LeftOut;
+            Func<Map, IntVec3, int> floorLaid = AgelessFloors ? null : MapFacts.FloorLaidTick;
+            Func<Map, IntVec3, int> bridgeLaid = AgelessFloors ? null : MapFacts.BridgeLaidTick;
+            byte[] shownGrid = driver.FloorShownGrid();
             foreach (IntVec3 cell in own)
             {
                 int index = (cell.z - around.minZ) * width + (cell.x - around.minX);
+                int cellIndex = indices.CellToIndex(cell);
+                shownGrid[cellIndex] = 0;
                 int w = anyWalls ? gridNearest[index] : -1;
                 int distance = anyWalls ? gridDistance[index] : -1;
                 bool nearWall = w >= 0 && distance >= 1;
@@ -559,7 +580,7 @@ namespace Weathering.Render
                 bool founded = foundation != null && foundation.bridge && (leftOut == null || !leftOut(foundation));
                 if (!bridge && !founded)
                 {
-                    if (anyMarked) driver.MarkCell(indices.CellToIndex(cell), false);
+                    if (anyMarked) driver.MarkCell(cellIndex, false);
                     if (!nearWall) continue;
                 }
                 Place at = Place.Sky;
@@ -584,7 +605,11 @@ namespace Weathering.Render
                 }
                 if (!stamping || outTop || !Weatherable.IsOpenFloor(map, cell))
                 {
-                    if (founded) driver.MarkCell(indices.CellToIndex(cell), shows);
+                    if (founded)
+                    {
+                        driver.MarkCell(cellIndex, shows);
+                        if (shows) shownGrid[cellIndex] = Most(self, false);
+                    }
                     continue;
                 }
                 if (bridge)
@@ -595,26 +620,41 @@ namespace Weathering.Render
                         Amounts from;
                         int fromSides;
                         Resolve(w, at, driver, moment, forced, out from, out fromSides);
+                        int bridgeTick = bridgeLaid != null ? bridgeLaid(map, cell) : -1;
+                        if (bridgeTick >= 0 && from.Visible) from = Since(w, at, from, bridgeTick, moment);
                         Amounts near = from.Visible ? FloorRule.Amount(from, distance) : default(Amounts);
                         if (near.moss > show.moss) show.moss = near.moss;
                         if (near.grime > show.grime) show.grime = near.grime;
                         if (near.dust > show.dust) show.dust = near.dust;
                         if (near.ivy > show.ivy) show.ivy = near.ivy;
                     }
-                    if (founded) driver.MarkCell(indices.CellToIndex(cell), shows || self.Visible);
-                    if (!show.Visible) continue;
+                    Amounts off = bridgeLaid != null ? show : self;
+                    if (founded) driver.MarkCell(cellIndex, shows || off.Visible);
+                    if (!show.Visible)
+                    {
+                        if (founded && shows) shownGrid[cellIndex] = Most(self, false);
+                        continue;
+                    }
                     bool inSeams = seams && (show.moss >= Channel.MinVisible || show.ivy >= Channel.MinVisible) && Seamed(cell, terrain, show);
+                    if (founded) shownGrid[cellIndex] = Most(off, inSeams);
                     if (floorStamps == null) floorStamps = GetSubMesh(floorMaterial);
                     int laid = StampPrinter.PrintFloor(floorStamps, cell, show, Weatherable.OpenFloorSides(map, cell), !inSeams);
                     quads += laid;
                     floorQuads += laid;
                     continue;
                 }
-                if (founded) driver.MarkCell(indices.CellToIndex(cell), shows);
+                if (founded)
+                {
+                    driver.MarkCell(cellIndex, shows);
+                    if (shows) shownGrid[cellIndex] = Most(self, false);
+                }
                 Amounts wall;
                 int sides;
-                Resolve(w, Weatherable.PlaceOf(map, cell), driver, moment, forced, out wall, out sides);
+                Place floorAt = Weatherable.PlaceOf(map, cell);
+                Resolve(w, floorAt, driver, moment, forced, out wall, out sides);
                 if (!wall.Visible) continue;
+                int floorTick = floorLaid != null ? floorLaid(map, cell) : -1;
+                if (floorTick >= 0) wall = Since(w, floorAt, wall, floorTick, moment);
                 Amounts take = FloorRule.Amount(wall, distance);
                 if (!take.Visible) continue;
                 bool seamed = seams && (take.moss >= Channel.MinVisible || take.ivy >= Channel.MinVisible) && Seamed(cell, terrain, take);
@@ -622,6 +662,9 @@ namespace Weathering.Render
                 int printed = StampPrinter.PrintFloor(floorStamps, cell, take, Weatherable.OpenFloorSides(map, cell), !seamed);
                 quads += printed;
                 floorQuads += printed;
+                byte most = Most(take, seamed);
+                if (most > shownGrid[cellIndex]) shownGrid[cellIndex] = most;
+                if (most >= Channel.MinVisible) driver.MarkCell(cellIndex, true);
             }
             Meter.Lap(Meter.PartFloors, lap);
         }
@@ -784,6 +827,35 @@ namespace Weathering.Render
             wallAmounts[slot] = amounts;
             wallSides[slot] = sides;
             wallDone[slot] = true;
+        }
+
+        private static Amounts Since(int w, Place place, Amounts shown, int laid, MapDrawLayer_WeatheringDriver.Moment moment)
+        {
+            int day = (int)(((long)laid + Schedule.TicksPerDay - 1) / Schedule.TicksPerDay);
+            long key = ((long)(w * Places.Count + (int)place) << 32) | (uint)day;
+            Amounts capped;
+            if (sinceAmounts.TryGetValue(key, out capped)) return capped;
+            Amounts own = WeatheringModel.AmountsFor(walls[w], place, moment.facts, moment.epochTick, day * Schedule.TicksPerDay);
+            own = WeatheringModel.Weathered(own, moment.weather, place);
+            capped = shown;
+            if (own.moss < capped.moss) capped.moss = own.moss;
+            if (own.grime < capped.grime) capped.grime = own.grime;
+            if (own.rust < capped.rust) capped.rust = own.rust;
+            if (own.soot < capped.soot) capped.soot = own.soot;
+            if (own.dust < capped.dust) capped.dust = own.dust;
+            if (own.ivy < capped.ivy) capped.ivy = own.ivy;
+            sinceAmounts[key] = capped;
+            return capped;
+        }
+
+        private static byte Most(Amounts amounts, bool seamed)
+        {
+            int most = amounts.moss;
+            if (amounts.grime > most) most = amounts.grime;
+            if (amounts.dust > most) most = amounts.dust;
+            int ivy = seamed ? FloorRule.SeamIvy(amounts.ivy) : amounts.ivy;
+            if (ivy > most) most = ivy;
+            return (byte)most;
         }
 
         private bool Seamed(IntVec3 cell, TerrainDef terrain, Amounts take)

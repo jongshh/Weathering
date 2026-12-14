@@ -41,6 +41,11 @@ namespace Weathering.Render
             survey.SearchAgain();
         }
 
+        internal int AskAll(Map map)
+        {
+            return survey.AskAll(map);
+        }
+
         internal void WeighAgain()
         {
             survey.WeighAgain();
