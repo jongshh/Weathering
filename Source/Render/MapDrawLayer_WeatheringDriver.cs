@@ -75,13 +75,18 @@ namespace Weathering.Render
         {
             Map map = Map;
             SectionLayer_Weathering.BakeNow = true;
+            long began = Meter.Now();
+            LastAtlasBakeMs = 0;
             try
             {
                 map.mapDrawer.RegenerateLayerNow(typeof(SectionLayer_Weathering));
+                LastWholeBakeMs = Meter.Ms(Meter.Now() - began);
                 if (LinkTiles.Pending)
                 {
+                    long again = Meter.Now();
                     while (LinkTiles.ReadOne()) { }
                     map.mapDrawer.RegenerateLayerNow(typeof(SectionLayer_Weathering));
+                    LastAtlasBakeMs = Meter.Ms(Meter.Now() - again);
                 }
             }
             finally
@@ -89,6 +94,8 @@ namespace Weathering.Render
                 SectionLayer_Weathering.BakeNow = false;
             }
         }
+
+        internal static double LastWholeBakeMs, LastAtlasBakeMs;
 
         internal void BakedEverySection()
         {

@@ -72,8 +72,6 @@ namespace Weathering.Core
 
         public float daysToFull = 120f;
 
-        public int cacheCapMb = 128;
-
         internal static void Set(Tuning next)
         {
             Current = next;

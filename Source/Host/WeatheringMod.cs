@@ -273,7 +273,7 @@ namespace Weathering.Host
             Push();
         }
 
-        private void Push()
+        internal void Push()
         {
             UpkeepSwitch.Enabled = settings.restoreOrder;
             RestoreGizmo.Wanted = settings.restoreGizmo;
@@ -281,6 +281,8 @@ namespace Weathering.Host
             AutoRestore.Threshold = Mathf.Clamp(settings.autoThreshold, AutoRule.Least, AutoRule.Most);
             BenchUse.Enabled = settings.useUpkeep;
             MapDrawLayer_WeatheringDriver.HideThingsBeyond = settings.HideThingsBeyond;
+            MapPreparation.Wanted = settings.preload;
+            MapCache.CapMb = settings.CacheCapMb();
             EffectTuning.benchStrength = settings.effectBenchStrength;
             EffectTuning.doorStrength = settings.effectDoorStrength;
             EffectTuning.beautyStrength = settings.effectBeautyStrength;

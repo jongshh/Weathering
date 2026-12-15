@@ -10,6 +10,16 @@ namespace Weathering.Core
         internal const int WorkerMb = 512;
 
         internal const double StepMs = 25.0;
+        internal const double GapTimes = 4.0;
+        internal const double LongestStepMs = 250.0;
+
+        internal static double StepFor(double gapMs)
+        {
+            if (!(gapMs > 0)) return StepMs;
+            double step = gapMs * GapTimes;
+            return step < StepMs ? StepMs : step > LongestStepMs ? LongestStepMs : step;
+        }
+
         internal const double MostSeconds = 60.0;
 
         internal static int Workers(int cores, int systemMb)

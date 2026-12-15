@@ -31,6 +31,10 @@ namespace Weathering.Render
 
         internal static bool BakeNow;
 
+        internal static bool MeasureFollow;
+        internal static long FollowTicks;
+        internal static int FollowCount;
+
         public SectionLayer_Weathering(Section section) : base(section)
         {
             try
@@ -1329,7 +1333,13 @@ namespace Weathering.Render
             var moving = linked ? null : building as ThingWithComps;
             if (moving != null && PrintFacts.HasOutsideComp(moving))
             {
+                long followBegan = MeasureFollow ? Meter.Now() : 0L;
                 ulong printedSign = driver.Capture.Follow(section, building);
+                if (MeasureFollow)
+                {
+                    FollowTicks += Meter.Now() - followBegan;
+                    FollowCount++;
+                }
                 movable.Add(building);
                 movedSign = Fold(movedSign, printedSign, building.thingIDNumber);
             }

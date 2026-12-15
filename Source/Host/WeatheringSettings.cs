@@ -42,6 +42,9 @@ namespace Weathering.Host
         public bool useUpkeep;
         public bool restoreOrder = true;
         public float hideFarZoom = HideFarDefault;
+        public bool preload = true;
+        public bool cacheAuto = true;
+        public int cacheMb = CacheCapRule.DefaultMb;
         internal const float HideFarDefault = 36f, HideFarLeast = 12f, HideFarNever = 123f;
         internal const float DaysToFullDefault = 360f;
         internal static readonly float[] DefaultDensity = { 1f, 0.4f, 1f, 0.4f, 1f, 1f };
@@ -123,6 +126,9 @@ namespace Weathering.Host
             Scribe_Values.Look(ref useUpkeep, "useUpkeep", false);
             Scribe_Values.Look(ref restoreOrder, "restoreOrder", true);
             Scribe_Values.Look(ref hideFarZoom, "hideFarZoom", HideFarDefault);
+            Scribe_Values.Look(ref preload, "preload", true);
+            Scribe_Values.Look(ref cacheAuto, "cacheAuto", true);
+            Scribe_Values.Look(ref cacheMb, "cacheMb", CacheCapRule.DefaultMb);
             Scribe_Values.Look(ref restoreGizmo, "restoreGizmo", true);
             Scribe_Values.Look(ref autoRestore, "autoRestore", AutoRestoreDefault);
             Scribe_Values.Look(ref autoThreshold, "autoThreshold", AutoRule.Default);
@@ -196,6 +202,9 @@ namespace Weathering.Host
             useUpkeep = fresh.useUpkeep;
             restoreOrder = fresh.restoreOrder;
             hideFarZoom = fresh.hideFarZoom;
+            preload = fresh.preload;
+            cacheAuto = fresh.cacheAuto;
+            cacheMb = fresh.cacheMb;
             restoreGizmo = fresh.restoreGizmo;
             autoRestore = fresh.autoRestore;
             autoThreshold = fresh.autoThreshold;
@@ -234,6 +243,30 @@ namespace Weathering.Host
         private float[] Colour(float[] plain, int mark)
         {
             return ColourRule.Adjust(plain, markDensity != null && mark < markDensity.Length ? markDensity[mark] : DefaultDensity[mark], markVivid != null && mark < markVivid.Length ? markVivid[mark] : 1f);
+        }
+
+        internal int CacheCapMb()
+        {
+            return cacheAuto ? AutoCacheMb() : CacheCapRule.Clamp(cacheMb);
+        }
+
+        private static int cacheCapMb = -1;
+
+        internal static int AutoCacheMb()
+        {
+            if (cacheCapMb > 0) return cacheCapMb;
+            long free = -1;
+            try
+            {
+                string root = System.IO.Path.GetPathRoot(GenFilePaths.ConfigFolderPath);
+                if (!string.IsNullOrEmpty(root)) free = new System.IO.DriveInfo(root).AvailableFreeSpace;
+            }
+            catch (System.Exception e)
+            {
+                Log.WarningOnce("[Weathering] The free space of the drive could not be read; the map cache keeps to " + CacheCapRule.SmallMb + " MB: " + e, 0x57580115);
+            }
+            cacheCapMb = CacheCapRule.CapMb(free);
+            return cacheCapMb;
         }
 
         internal Tuning ToTuning()

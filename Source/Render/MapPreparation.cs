@@ -12,18 +12,23 @@ namespace Weathering.Render
         private const string TextKey = "WX_Preparing";
 
         internal static bool Off;
-        internal static double StepMs = PrepRule.StepMs;
+        internal static bool Wanted = true;
+        internal static double StepMs;
         internal static double MostSeconds = PrepRule.MostSeconds;
         internal static bool ThrowOnce;
         internal static Action StepSink;
+        internal static Action BeginSink, EndSink;
 
         internal static int Prepared, LastSteps, LastAsked, LastThings, LastWorkers, LastLeft;
         internal static double LastMs, LastAskMs, LastBakeMs, LastLongestMs;
+        internal static double LastGapMs, LastWorkMs, LastStepMs;
+        internal static double LastFirstGapMs, LastGapMaxMs;
+        internal static int LastGapsLong, LastStepsFull;
         internal static string LastEnd = "none";
 
         internal static void Ask(MapDrawLayer_WeatheringDriver driver)
         {
-            if (Off || driver == null || !Tuning.Current.enabled) return;
+            if (Off || !Wanted || driver == null || !Tuning.Current.enabled) return;
             var job = new Job(driver);
             LongEventHandler.QueueLongEvent(job.Begin, TextKey, false, job.Failed);
         }
@@ -37,6 +42,7 @@ namespace Weathering.Render
             private int steps;
             private int workers;
             private double longest;
+            private double ended = -1;
 
             internal Job(MapDrawLayer_WeatheringDriver driver)
             {
@@ -47,11 +53,20 @@ namespace Weathering.Render
             internal void Begin()
             {
                 clock.Start();
+                Action begin = BeginSink;
+                if (begin != null) begin();
                 Prepared++;
                 LastEnd = "working";
                 LastSteps = 0;
                 LastLongestMs = 0;
                 LastBakeMs = 0;
+                LastGapMs = 0;
+                LastWorkMs = 0;
+                LastStepMs = 0;
+                LastFirstGapMs = 0;
+                LastGapMaxMs = 0;
+                LastGapsLong = 0;
+                LastStepsFull = 0;
                 try
                 {
                     if (Gone()) return;
@@ -70,6 +85,7 @@ namespace Weathering.Render
                         End("done", false);
                         return;
                     }
+                    ended = clock.Elapsed.TotalMilliseconds;
                     Next();
                 }
                 catch (Exception e)
@@ -91,8 +107,21 @@ namespace Weathering.Render
                     steps++;
                     LastSteps = steps;
                     double began = clock.Elapsed.TotalMilliseconds;
-                    bool more = MapCache.Drain(StepMs, workers);
-                    longest = Math.Max(longest, clock.Elapsed.TotalMilliseconds - began);
+                    double gap = ended >= 0 ? began - ended : -1;
+                    if (gap > 0)
+                    {
+                        LastGapMs += gap;
+                        if (steps == 1) LastFirstGapMs = gap;
+                        else if (gap > LastGapMaxMs) LastGapMaxMs = gap;
+                    }
+                    double length = StepMs > 0 ? StepMs : PrepRule.StepFor(gap);
+                    if (length > PrepRule.StepMs) LastGapsLong++;
+                    LastStepMs = length;
+                    bool more = MapCache.Drain(length, workers);
+                    ended = clock.Elapsed.TotalMilliseconds;
+                    if (ended - began >= length * 0.9) LastStepsFull++;
+                    LastWorkMs += ended - began;
+                    longest = Math.Max(longest, ended - began);
                     LastLongestMs = longest;
                     Action sink = StepSink;
                     if (sink != null) sink();
@@ -148,6 +177,8 @@ namespace Weathering.Render
                     Meter.Restart();
                     LastLeft = MapCache.Left;
                     LastMs = clock.Elapsed.TotalMilliseconds;
+                    Action end = EndSink;
+                    if (end != null) end();
                 }
             }
 
@@ -162,6 +193,8 @@ namespace Weathering.Render
                 {
                     LastLeft = MapCache.Left;
                     LastMs = clock.Elapsed.TotalMilliseconds;
+                    Action end = EndSink;
+                    if (end != null) end();
                     Log.Error("[Weathering] Preparing the weathering of a map while it loads failed. What is left of it comes during play: " + e);
                 }
             }

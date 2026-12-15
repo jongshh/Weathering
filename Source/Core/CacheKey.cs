@@ -35,6 +35,17 @@ namespace Weathering.Core
                 + "|" + identity);
         }
 
+        internal static ulong OfOutlineSource(string identity, AtlasLayout layout, float pixelsPerCell, bool mirrored = false, int marks = 0)
+        {
+            return Hash.Fnv1a("wxi|fmt=" + CacheFile.FormatVersion.ToString(CultureInfo.InvariantCulture)
+                + "|gen=" + OutlineMapGenerator.Version.ToString(CultureInfo.InvariantCulture)
+                + "|layout=" + layout.Code.ToString(CultureInfo.InvariantCulture)
+                + "|ppc=" + ((int)(pixelsPerCell * 4f + 0.5f)).ToString(CultureInfo.InvariantCulture)
+                + (mirrored ? "|mirrored" : "")
+                + (marks != 0 ? "|marks=" + marks.ToString(CultureInfo.InvariantCulture) + "." + OutlineMapGenerator.MarksVersion.ToString(CultureInfo.InvariantCulture) : "")
+                + "|" + identity);
+        }
+
         internal static ulong OfFloorPlain()
         {
             return Hash.Fnv1a("wxp|fmt=" + CacheFile.FormatVersion.ToString(CultureInfo.InvariantCulture)

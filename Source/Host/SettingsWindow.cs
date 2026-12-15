@@ -10,7 +10,7 @@ namespace Weathering.Host
     {
         private const float Widest = 820f, RowHeight = 30f, TitleHeight = 32f, Pad = 10f;
         private const float LabelWidth = 300f, ValueWidth = 170f;
-        private const int Groups = 16;
+        private const int Groups = 17;
         private const float TabHeight = 32f;
         internal const int TabGeneral = 0, TabWeathering = 1, TabRestore = 2, TabEffects = 3, TabAdvanced = 4, Tabs = 5;
         private static readonly string[] TabKeys = { "WX_TabGeneral", "WX_TabWeathering", "WX_TabRestore", "WX_TabEffects", "WX_TabAdvanced" };
@@ -216,6 +216,11 @@ namespace Weathering.Host
             Check(box, "WX_LooseBones", ref s.looseBones);
             End(list, box, 9);
 
+            box = Begin(list, 16, "WX_SectionLoading");
+            Check(box, "WX_Preload", ref s.preload);
+            CacheLimit(box, s);
+            End(list, box, 16);
+
             string info = DebugInfo();
             box = Begin(list, 13, "WX_SectionDebugTools");
             box.Label("WX_DebugToolsNote".Translate(), -1f, (string)null);
@@ -344,6 +349,34 @@ namespace Weathering.Host
             Widgets.DrawHighlightIfMouseover(row);
             TooltipHandler.TipRegion(row, (key + "Tip").Translate());
             Widgets.CheckboxLabeled(new Rect(row.x, row.y, LabelWidth - 40f, row.height), key.Translate(), ref value, false, null, null, false, false);
+        }
+
+        private static string cacheBuffer;
+
+        private static void CacheLimit(Listing_Standard list, WeatheringSettings s)
+        {
+            Check(list, "WX_CacheAuto", ref s.cacheAuto);
+            Rect row = list.GetRect(RowHeight);
+            Widgets.DrawHighlightIfMouseover(row);
+            TooltipHandler.TipRegion(row, "WX_CacheLimitTip".Translate(CacheCapRule.LeastMb, CacheCapRule.MostMb));
+            Text.Anchor = TextAnchor.MiddleLeft;
+            Widgets.Label(new Rect(row.x, row.y, LabelWidth, row.height), "WX_CacheLimit".Translate());
+            var field = new Rect(row.x + LabelWidth, row.y + 3f, 160f, row.height - 6f);
+            if (s.cacheAuto)
+            {
+                Widgets.Label(field, "WX_CacheMb".Translate(WeatheringSettings.AutoCacheMb()));
+                Text.Anchor = TextAnchor.UpperLeft;
+                cacheBuffer = null;
+                return;
+            }
+            Text.Anchor = TextAnchor.UpperLeft;
+            Widgets.TextFieldNumeric(field, ref s.cacheMb, ref cacheBuffer, 0f, CacheCapRule.MostMb);
+            if (s.cacheMb < CacheCapRule.LeastMb)
+            {
+                Text.Anchor = TextAnchor.MiddleLeft;
+                Widgets.Label(new Rect(field.xMax + 10f, row.y, row.width - LabelWidth - 170f, row.height), "WX_CacheMbUsed".Translate(CacheCapRule.Clamp(s.cacheMb)));
+                Text.Anchor = TextAnchor.UpperLeft;
+            }
         }
 
         private static float Slider(Listing_Standard list, string key, float value, float min, float max, float step, string shown)

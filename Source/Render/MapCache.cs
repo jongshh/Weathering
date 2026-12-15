@@ -111,11 +111,14 @@ namespace Weathering.Render
 
         internal static long WorkMakeTicks, WorkDiskTicks, WorkTicks, WaitTicks, LagTicks, FirstAsked, LastReady, MadePixels;
         internal static int WorkMade, WorkRead, Asked, BusySkips;
+        internal static int PictureKnown, PictureRead;
+        internal static int CapMb = CacheCapRule.DefaultMb;
 
         internal static void ResetTiming()
         {
             WorkMakeTicks = WorkDiskTicks = WorkTicks = WaitTicks = LagTicks = FirstAsked = LastReady = MadePixels = 0;
             WorkMade = WorkRead = Asked = BusySkips = 0;
+            PictureKnown = PictureRead = 0;
         }
 
         private static void Asking(Entry entry)
@@ -130,6 +133,7 @@ namespace Weathering.Render
 
         internal static int ReadyVersion;
         internal static int Generated;
+        internal static int Trimmed;
         internal static int FromDisk;
 
         private static readonly Dictionary<Texture2D, Entry> outlines = new Dictionary<Texture2D, Entry>();
@@ -171,7 +175,7 @@ namespace Weathering.Render
             Entry entry;
             if (seamMaps.TryGetValue(source, out entry)) return entry;
             entry = new Entry { source = source, layout = AtlasLayout.Single, pixelsPerCell = source.width / (float)FloorSeamGenerator.CellsPerPicture, seams = true, state = State.Queued };
-            entry.identity = FloorFacts.Identity(source, out entry.sourcePath);
+            entry.identity = PictureFacts.Identity(source, out entry.sourcePath);
             seamMaps[source] = entry;
             if (entry.identity == null)
             {
@@ -199,7 +203,7 @@ namespace Weathering.Render
             PreparedRead = 0;
             string folder = Folder;
             if (folder == null || pictures == null) return;
-            int capMb = Tuning.Current.cacheCapMb;
+            int capMb = CapMb;
             const int most = 16;
             var running = new List<Task<Result>>();
             var lanes = new Task[PrepRule.PlayWorkers];
@@ -213,7 +217,7 @@ namespace Weathering.Render
                 try
                 {
                     string sourcePath;
-                    string identity = FloorFacts.Identity(picture, out sourcePath);
+                    string identity = PictureFacts.Identity(picture, out sourcePath);
                     if (identity == null) continue;
                     string index = SeamIndex.FileName(SeamId(identity, sourcePath));
                     spoken.Add(index);
@@ -305,10 +309,20 @@ namespace Weathering.Render
             Entry entry;
             if (packedMaps.TryGetValue(source, out entry)) return entry;
             entry = new Entry { source = source, layout = layout, pixelsPerCell = pixelsPerCell, packed = true, state = State.Queued };
+            Called(entry);
             packedMaps[source] = entry;
             Asking(entry);
             queued.Enqueue(entry);
             return entry;
+        }
+
+        private static void Called(Entry entry)
+        {
+            string path;
+            string identity = PictureFacts.Identity(entry.source, out path);
+            if (identity == null || string.IsNullOrEmpty(path)) return;
+            entry.identity = identity;
+            entry.sourcePath = path;
         }
 
         internal static Entry GetOutline(Texture2D source, AtlasLayout layout, float pixelsPerCell, bool mirrored = false)
@@ -317,6 +331,7 @@ namespace Weathering.Render
             Entry entry;
             if (kind.TryGetValue(source, out entry)) return entry;
             entry = new Entry { source = source, layout = layout, pixelsPerCell = pixelsPerCell, mirrored = mirrored, state = State.Queued };
+            Called(entry);
             kind[source] = entry;
             Asking(entry);
             queued.Enqueue(entry);
@@ -419,7 +434,7 @@ namespace Weathering.Render
             while (working.Count < maxWorking && queued.Count > 0)
             {
                 Entry next = queued.Peek();
-                int weight = next.seams ? 0 : Pixels(next);
+                int weight = next.seams || Knowable(next) ? 0 : Pixels(next);
                 if (load > 0 && load + weight > FramePixels) break;
                 Start(queued.Dequeue());
                 load += weight;
@@ -445,17 +460,22 @@ namespace Weathering.Render
         {
             var clock = System.Diagnostics.Stopwatch.StartNew();
             maxWorking = Math.Max(PrepRule.PlayWorkers, workers);
+            long lap = Meter.LapStart();
             RetireDue(int.MaxValue);
+            lap = Meter.Lap(Meter.PartRetire, lap);
             if (!pagesLost && LostAPage()) GiveUpPages();
             SettleStaged();
+            lap = Meter.Lap(Meter.PartSettle, lap);
             while (clock.Elapsed.TotalMilliseconds < ms)
             {
                 bool did = SparePage();
+                lap = Meter.Lap(Meter.PartPage, lap);
                 while (LinkTiles.ReadOne())
                 {
                     if (!LinkTiles.Pending) ReadyVersion++;
                     did = true;
                 }
+                lap = Meter.Lap(Meter.PartRead, lap);
                 for (int i = 0; i < working.Count;)
                 {
                     Entry entry = working[i];
@@ -468,6 +488,7 @@ namespace Weathering.Render
                     Finish(entry);
                     did = true;
                 }
+                lap = Meter.Lap(Meter.PartUpload, lap);
                 while (fresh.Count > 0 && clock.Elapsed.TotalMilliseconds < ms)
                 {
                     Fresh piece = fresh.Dequeue();
@@ -484,19 +505,23 @@ namespace Weathering.Render
                     Upload(piece);
                     did = true;
                 }
+                lap = Meter.Lap(Meter.PartApply, lap);
                 while (working.Count < maxWorking && queued.Count > 0 && clock.Elapsed.TotalMilliseconds < ms)
                 {
                     Start(queued.Dequeue());
                     did = true;
                 }
+                lap = Meter.Lap(Meter.PartRead, lap);
                 if (did) continue;
                 if (working.Count == 0) break;
                 var jobs = new Task[working.Count];
                 for (int i = 0; i < jobs.Length; i++) jobs[i] = working[i].job;
                 int left = (int)Math.Ceiling(ms - clock.Elapsed.TotalMilliseconds);
                 if (left <= 0 || Task.WaitAny(jobs, left) < 0) break;
+                lap = Meter.LapStart();
             }
             SettleStaged();
+            Meter.Lap(Meter.PartSettle, lap);
             return Left > 0 || LinkTiles.Pending;
         }
 
@@ -576,6 +601,18 @@ namespace Weathering.Render
                 working.Add(entry);
                 return;
             }
+            if (Knowable(entry))
+            {
+                string called = entry.identity, file = entry.sourcePath, where = Folder;
+                AtlasLayout shape = entry.layout;
+                float size = entry.pixelsPerCell;
+                bool pair = entry.mirrored, padded = entry.packed;
+                int style = Tuning.Current.markStyle;
+                entry.state = State.Working;
+                entry.job = Task.Run(() => KnownPicture(called, file, where, shape, size, pair, padded, style));
+                working.Add(entry);
+                return;
+            }
             Exception why;
             MapImage image = PixelReader.TryRead(entry.source, out entry.readPath, out why);
             if (image == null)
@@ -589,7 +626,7 @@ namespace Weathering.Render
             if (entry.askedAt != 0) WaitTicks += System.Diagnostics.Stopwatch.GetTimestamp() - entry.askedAt;
             AtlasLayout layout = entry.layout;
             string folder = Folder;
-            int capMb = Tuning.Current.cacheCapMb;
+            int capMb = CapMb;
             float pixelsPerCell = entry.pixelsPerCell;
             bool mirrored = entry.mirrored;
             bool border = entry.packed;
@@ -611,6 +648,88 @@ namespace Weathering.Render
                 }
             });
             working.Add(entry);
+        }
+
+        private static bool Knowable(Entry entry)
+        {
+            return !entry.seams && !entry.tried && entry.identity != null && Folder != null;
+        }
+
+        private static ulong PictureId(string identity, string sourcePath, AtlasLayout layout, float pixelsPerCell, bool mirrored, int marks)
+        {
+            if (string.IsNullOrEmpty(sourcePath)) return 0;
+            string stamp = "";
+            if (File.Exists(sourcePath))
+            {
+                var info = new FileInfo(sourcePath);
+                stamp = "|" + info.Length + "|" + info.LastWriteTimeUtc.Ticks;
+            }
+            return CacheKey.OfOutlineSource(identity + stamp, layout, pixelsPerCell, mirrored, marks);
+        }
+
+        private static Result KnownPicture(string identity, string sourcePath, string folder, AtlasLayout layout, float pixelsPerCell, bool mirrored,
+            bool border, int marks)
+        {
+            var result = new Result { needSource = true };
+            long began = System.Diagnostics.Stopwatch.GetTimestamp();
+            string index = null;
+            try
+            {
+                ulong id = PictureId(identity, sourcePath, layout, pixelsPerCell, mirrored, marks);
+                if (id == 0) return result;
+                index = Path.Combine(folder, SeamIndex.PictureFileName(id));
+                ulong key;
+                bool plain;
+                if (!SeamIndex.TryRead(index, out key, out plain)) return result;
+                string path = Path.Combine(folder, CacheKey.FileName(key));
+                MapImage map;
+                bool found = CacheFile.TryRead(path, key, out map, out result.cacheError);
+                System.Threading.Interlocked.Add(ref WorkDiskTicks, System.Diagnostics.Stopwatch.GetTimestamp() - began);
+                if (!found)
+                {
+                    File.Delete(index);
+                    return result;
+                }
+                System.Threading.Interlocked.Increment(ref WorkRead);
+                InUse(path);
+                try { File.SetLastWriteTimeUtc(path, DateTime.UtcNow); } catch (Exception e) { result.cacheError = e; }
+                result.fromDisk = true;
+                if (!layout.IsAtlas && !mirrored) result.foot = FootProfile.Of(map);
+                Keep(result, map, border, false);
+                result.needSource = false;
+            }
+            catch (Exception e)
+            {
+                result.cacheError = e;
+                result.pixels = null;
+                result.needSource = true;
+                try { if (index != null) File.Delete(index); }
+                catch (Exception)
+                {
+                }
+            }
+            finally
+            {
+                result.doneAt = System.Diagnostics.Stopwatch.GetTimestamp();
+                System.Threading.Interlocked.Add(ref WorkTicks, result.doneAt - began);
+            }
+            return result;
+        }
+
+        private static void Keep(Result result, MapImage map, bool border, bool seams)
+        {
+            byte[] rgba = map.Rgba;
+            int wide = map.Width, high = map.Height;
+            if (border)
+            {
+                rgba = PagePacker.Pad(map.Rgba, map.Width, map.Height, out wide, out high);
+                result.innerWidth = map.Width;
+                result.innerHeight = map.Height;
+            }
+            result.pixels = ToPixels(rgba);
+            if (seams && !result.plain) result.mips = Levels(rgba, wide, high);
+            result.width = wide;
+            result.height = high;
         }
 
         private static ulong SeamId(string identity, string sourcePath)
@@ -708,6 +827,7 @@ namespace Weathering.Render
                 {
                     System.Threading.Interlocked.Increment(ref WorkRead);
                     result.fromDisk = true;
+                    InUse(path);
                     try { File.SetLastWriteTimeUtc(path, DateTime.UtcNow); } catch (Exception e) { result.cacheError = e; }
                 }
                 else
@@ -723,6 +843,7 @@ namespace Weathering.Render
                         try
                         {
                             CacheFile.Write(path, key, map);
+                            InUse(path);
                             if (System.Threading.Interlocked.Increment(ref writes) % TrimEveryWrites == 1) Trim(folder, capMb);
                         }
                         catch (Exception e) { result.cacheError = e; }
@@ -738,21 +859,22 @@ namespace Weathering.Render
                         catch (Exception e) { result.cacheError = e; }
                     }
                 }
-                else if (!layout.IsAtlas && !mirrored) result.foot = FootProfile.Of(map);
+                else
+                {
+                    if (!layout.IsAtlas && !mirrored) result.foot = FootProfile.Of(map);
+                    if (identity != null && folder != null && path != null && File.Exists(path))
+                    {
+                        try
+                        {
+                            ulong id = PictureId(identity, sourcePath, layout, pixelsPerCell, mirrored, marks);
+                            if (id != 0) SeamIndex.Write(Path.Combine(folder, SeamIndex.PictureFileName(id)), key, false);
+                        }
+                        catch (Exception e) { result.cacheError = e; }
+                    }
+                }
 
                 if (!keep) return result;
-                byte[] rgba = map.Rgba;
-                int wide = map.Width, high = map.Height;
-                if (border)
-                {
-                    rgba = PagePacker.Pad(map.Rgba, map.Width, map.Height, out wide, out high);
-                    result.innerWidth = map.Width;
-                    result.innerHeight = map.Height;
-                }
-                result.pixels = ToPixels(rgba);
-                if (seams && !result.plain) result.mips = Levels(rgba, wide, high);
-                result.width = wide;
-                result.height = high;
+                Keep(result, map, border, seams);
             }
             catch (Exception e)
             {
@@ -776,6 +898,18 @@ namespace Weathering.Render
             if (result.cacheError != null)
                 Log.WarningOnce("[Weathering] The disk cache of weathering maps could not be read or written. Maps are made again instead: " + result.cacheError,
                     unchecked((int)0x57580201));
+            if (!entry.seams && !entry.tried && entry.identity != null)
+            {
+                entry.tried = true;
+                if (result.error != null || result.needSource)
+                {
+                    PictureRead++;
+                    entry.state = State.Queued;
+                    queued.Enqueue(entry);
+                    return;
+                }
+                PictureKnown++;
+            }
             if (entry.seams && !entry.tried)
             {
                 if (result.error != null || result.needSource)
@@ -1111,6 +1245,10 @@ namespace Weathering.Render
                     {
                         if (floorsToo) File.Delete(file);
                     }
+                    else if (file.EndsWith(SeamIndex.PictureExtension, StringComparison.OrdinalIgnoreCase))
+                    {
+                        File.Delete(file);
+                    }
                     else if (file.EndsWith(CacheFile.Extension, StringComparison.OrdinalIgnoreCase))
                     {
                         if (stay == null || !stay.Contains(Path.GetFileName(file))) File.Delete(file);
@@ -1133,7 +1271,54 @@ namespace Weathering.Render
             after = Directory.GetFiles(folder, "*" + CacheFile.Extension).Length;
         }
 
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> inUse =
+            new System.Collections.Concurrent.ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
+
+        private static void InUse(string path)
+        {
+            inUse.TryAdd(Path.GetFileName(path), 0);
+        }
+
+        internal static long ThingBytes()
+        {
+            string folder = Folder;
+            if (folder == null || !Directory.Exists(folder)) return 0;
+            HashSet<string> stay = Staying(folder);
+            long bytes = 0;
+            foreach (string file in Directory.GetFiles(folder, "*" + CacheFile.Extension))
+                if (!stay.Contains(Path.GetFileName(file))) bytes += new FileInfo(file).Length;
+            return bytes;
+        }
+
         private static void Trim(string folder, int capMb)
+        {
+            HashSet<string> stay = Staying(folder);
+            var files = new List<LruPolicy.Entry>();
+            foreach (string file in Directory.GetFiles(folder, "*" + CacheFile.Extension))
+            {
+                string name = Path.GetFileName(file);
+                if (stay.Contains(name) || inUse.ContainsKey(name)) continue;
+                var info = new FileInfo(file);
+                files.Add(new LruPolicy.Entry { path = file, bytes = info.Length, lastUseTicks = info.LastWriteTimeUtc.Ticks });
+            }
+            HashSet<string> gone = null;
+            foreach (string file in LruPolicy.ToDelete(files, Math.Max(1, capMb) * 1024L * 1024L))
+            {
+                File.Delete(file);
+                System.Threading.Interlocked.Increment(ref Trimmed);
+                if (gone == null) gone = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                gone.Add(Path.GetFileName(file));
+            }
+            if (gone == null) return;
+            foreach (string file in Directory.GetFiles(folder, "*" + SeamIndex.PictureExtension))
+            {
+                ulong key;
+                bool plain;
+                if (!SeamIndex.TryRead(file, out key, out plain) || gone.Contains(CacheKey.FileName(key))) File.Delete(file);
+            }
+        }
+
+        private static HashSet<string> Staying(string folder)
         {
             var stay = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             stay.Add(CacheKey.FileName(CacheKey.OfWallBands()));
@@ -1144,14 +1329,7 @@ namespace Weathering.Render
                 bool plain;
                 if (SeamIndex.TryRead(file, out key, out plain)) stay.Add(CacheKey.FileName(key));
             }
-            var files = new List<LruPolicy.Entry>();
-            foreach (string file in Directory.GetFiles(folder, "*" + CacheFile.Extension))
-            {
-                if (stay.Contains(Path.GetFileName(file))) continue;
-                var info = new FileInfo(file);
-                files.Add(new LruPolicy.Entry { path = file, bytes = info.Length, lastUseTicks = info.LastWriteTimeUtc.Ticks });
-            }
-            foreach (string file in LruPolicy.ToDelete(files, Math.Max(16, capMb) * 1024L * 1024L)) File.Delete(file);
+            return stay;
         }
     }
 }

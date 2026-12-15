@@ -15,6 +15,13 @@ namespace Weathering.Core
             return id.ToString("x16", CultureInfo.InvariantCulture) + Extension;
         }
 
+        internal const string PictureExtension = ".wxi";
+
+        internal static string PictureFileName(ulong id)
+        {
+            return id.ToString("x16", CultureInfo.InvariantCulture) + PictureExtension;
+        }
+
         internal static void Write(string path, ulong key, bool plain)
         {
             var bytes = new byte[Length];
