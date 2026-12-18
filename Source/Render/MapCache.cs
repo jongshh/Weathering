@@ -1227,6 +1227,7 @@ namespace Weathering.Render
                     stay = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     stay.Add(CacheKey.FileName(CacheKey.OfWallBands()));
                     stay.Add(CacheKey.FileName(CacheKey.OfFloorPlain()));
+                    for (int g = 0; g < IvyLeafGenerator.Grids; g++) stay.Add(CacheKey.FileName(CacheKey.OfIvyLeaves(g)));
                     foreach (string file in files)
                     {
                         ulong key;
@@ -1323,6 +1324,7 @@ namespace Weathering.Render
             var stay = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             stay.Add(CacheKey.FileName(CacheKey.OfWallBands()));
             stay.Add(CacheKey.FileName(CacheKey.OfFloorPlain()));
+            for (int g = 0; g < IvyLeafGenerator.Grids; g++) stay.Add(CacheKey.FileName(CacheKey.OfIvyLeaves(g)));
             foreach (string file in Directory.GetFiles(folder, "*" + SeamIndex.Extension))
             {
                 ulong key;

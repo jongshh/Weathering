@@ -19,6 +19,7 @@ namespace Weathering.Upkeep
         {
             this.game = game;
             JobDriver_RestoreAppearance.Forget();
+            WorkGiver_RestoreAppearance.Forget();
         }
 
         internal static GameComponent_WeatheringUpkeep Now

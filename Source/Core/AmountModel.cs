@@ -68,6 +68,13 @@ namespace Weathering.Core
             return owner == Owner.Ruin || Places.Outdoors(place) ? 1f : 0f;
         }
 
+        internal const float RuinIndoorGrowth = 0.5f;
+
+        internal static float GrowthShare(Owner owner, Place place)
+        {
+            return owner == Owner.Ruin && !Places.Outdoors(place) ? RuinIndoorGrowth : 1f;
+        }
+
         internal static float SettlementDays(float unit, Tuning tuning)
         {
             float low = tuning.settlementDaysMin, high = tuning.settlementDaysMax;
@@ -137,6 +144,9 @@ namespace Weathering.Core
             }
             float rustBasis = rustShare > 0f && !rustless ? Basis(rusting, tuning, stainRate * rustSpeed, scale, stainCeiling) : 0f;
             float dustBasis = Basis(growing, tuning, DustRate(input.owner, input.place) * dustSpeed * placeSpeed, scale, growthCeiling);
+            float growthShare = GrowthShare(input.owner, input.place);
+            mossBasis *= growthShare;
+            dustBasis *= growthShare;
 
             float held = Clamp01(wet - (input.dryGround > 0f ? input.dryGround : 0f));
             float moss = tuning.moss ? mossBasis * held * Clamp01(input.warmth) * mossShare * intact * tuning.mossStrength : 0f;
@@ -198,6 +208,18 @@ namespace Weathering.Core
             float growing = GrowingShare(months), hot = HotShare(months);
             if (growing > warmth) warmth = growing;
             if (hot > heat) heat = hot;
+        }
+
+        internal const float PocketWetness = 0.5f;
+
+        internal static void Pocket(float temperature, out float wetness, out float warmth, out float dryness, out float heat, out float winter)
+        {
+            var year = new float[Months];
+            for (int i = 0; i < Months; i++) year[i] = temperature;
+            Read(0f, 0f, temperature, year, false, out wetness, out warmth, out dryness, out heat);
+            wetness = PocketWetness;
+            dryness = 0f;
+            winter = 1f - WinterShare(year);
         }
 
         internal static float GrowingShare(float[] months)

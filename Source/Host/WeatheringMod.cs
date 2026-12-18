@@ -43,7 +43,7 @@ namespace Weathering.Host
             Tuning.Set(settings.ToTuning());
             ApiBridge.Bind();
             ApiBridge.LeaveOut(settings.excluded, settings.included, false);
-            ApiBridge.LeaveOutFloors(settings.excludedFloors, false);
+            ApiBridge.LeaveOutFloors(settings.excludedFloors, settings.includedFloors, false);
             ApiBridge.KeepToOutline(settings.outlineOnly, false);
             MapFacts.RestoredTick = MapComponent_WeatheringUpkeep.RestoredTick;
             MapFacts.ShipOrigin = MapComponent_WeatheringUpkeep.ShipOrigin;
@@ -76,16 +76,8 @@ namespace Weathering.Host
                 if (!floorsSeen && Tuning.Current.enabled && Tuning.Current.floorSeams) PrepareFloors();
                 EffectsSwitch.Frame(map);
             };
-            AutoRestore.AmountOf = ShownAmounts;
-
             Log.Message("[Weathering] " + VersionText() + " loaded.");
             LongEventHandler.ExecuteWhenFinished(Warm);
-        }
-
-        private static Amounts ShownAmounts(Building building)
-        {
-            Place place;
-            return Weatherable.MostOpenPlace(building, out place) ? AmountTable.At(building, place) : default(Amounts);
         }
 
         internal static double WarmMs;
@@ -103,6 +95,7 @@ namespace Weathering.Host
         {
             try
             {
+                if (Tuning.Current.enabled && Tuning.Current.ivy) IvyLeaves.Prepare();
                 if (Tuning.Current.enabled && Tuning.Current.wallBands) WallBands.Prepare();
                 if (!Tuning.Current.enabled || !Tuning.Current.floorSeams) return;
                 FloorPlain.Prepare();
@@ -264,10 +257,12 @@ namespace Weathering.Host
             {
                 bool seams = Tuning.Current.enabled && Tuning.Current.floorSeams;
                 bool bands = Tuning.Current.enabled && Tuning.Current.wallBands;
+                bool leaves = Tuning.Current.enabled && Tuning.Current.ivy;
                 int marks = Tuning.Current.markStyle;
                 Tuning.Set(settings.ToTuning());
                 if (Tuning.Current.markStyle != marks) MapCache.Clear(false);
                 if (!bands && Tuning.Current.enabled && Tuning.Current.wallBands) WallBands.Prepare();
+                if (!leaves && Tuning.Current.enabled && Tuning.Current.ivy) IvyLeaves.Prepare();
                 if (!seams) PrepareFloors();
             }
             Push();

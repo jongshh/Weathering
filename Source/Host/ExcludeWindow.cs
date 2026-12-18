@@ -34,6 +34,8 @@ namespace Weathering.Host
         private readonly HashSet<string> chosenFloors = new HashSet<string>();
         private readonly HashSet<string> preset = new HashSet<string>();
         private readonly List<string> backElsewhere = new List<string>();
+        private readonly HashSet<string> presetFloors = new HashSet<string>();
+        private readonly List<string> floorsBackElsewhere = new List<string>();
         private readonly HashSet<string> rim = new HashSet<string>();
         private readonly List<Entry> entries = new List<Entry>();
         private readonly List<string> groupNames = new List<string>();
@@ -132,6 +134,14 @@ namespace Weathering.Host
                 if (!back.Contains(name)) chosen.Add(name);
             foreach (string name in back)
                 if (!preset.Contains(name)) backElsewhere.Add(name);
+            var floorsBack = new HashSet<string>();
+            if (settings.includedFloors != null)
+                for (int i = 0; i < settings.includedFloors.Count; i++)
+                    if (!string.IsNullOrEmpty(settings.includedFloors[i])) floorsBack.Add(settings.includedFloors[i]);
+            foreach (string name in presetFloors)
+                if (!floorsBack.Contains(name)) chosenFloors.Add(name);
+            foreach (string name in floorsBack)
+                if (!presetFloors.Contains(name)) floorsBackElsewhere.Add(name);
             Filter(true);
         }
 
@@ -186,6 +196,7 @@ namespace Weathering.Host
                     if (!names.ContainsKey(order)) names[order] = order == noMod ? (string)"WX_ExcludeNoMod".Translate() : def.modContentPack.Name;
                     entries.Add(Made(def, def.defName, order, names[order], true));
                     listedFloors.Add(def.defName);
+                    if (ApiBridge.FloorLeftOutByDefault(def)) presetFloors.Add(def.defName);
                 }
                 catch (Exception e)
                 {
@@ -293,10 +304,17 @@ namespace Weathering.Host
             back.Sort(StringComparer.Ordinal);
             settings.excluded = next;
             settings.included = back;
-            var floors = new List<string>(chosenFloors);
+            var floors = new List<string>();
+            foreach (string name in chosenFloors)
+                if (!presetFloors.Contains(name)) floors.Add(name);
             floors.Sort(StringComparer.Ordinal);
+            var floorsBack = new List<string>(floorsBackElsewhere);
+            foreach (string name in presetFloors)
+                if (!chosenFloors.Contains(name)) floorsBack.Add(name);
+            floorsBack.Sort(StringComparer.Ordinal);
             settings.excludedFloors = floors;
-            ApiBridge.LeaveOutFloors(floors, false);
+            settings.includedFloors = floorsBack;
+            ApiBridge.LeaveOutFloors(floors, floorsBack, false);
             ApiBridge.LeaveOut(next, back, true);
             dirty = true;
             Count();
@@ -319,12 +337,14 @@ namespace Weathering.Host
         }
 
         internal int PresetCount { get { return preset.Count; } }
+        internal int PresetFloorCount { get { return presetFloors.Count; } }
 
         internal void ToDefaults()
         {
             chosen.Clear();
             chosenFloors.Clear();
             foreach (string name in preset) chosen.Add(name);
+            foreach (string name in presetFloors) chosenFloors.Add(name);
             Apply();
             stale = true;
         }
@@ -437,7 +457,7 @@ namespace Weathering.Host
             }
 
             if (Widgets.ButtonText(new Rect(inRect.center.x - 80f, inRect.yMax - 36f, 160f, 36f), "CloseButton".Translate())) Close();
-            if (preset.Count > 0)
+            if (preset.Count + presetFloors.Count > 0)
             {
                 var defaults = new Rect(inRect.x, inRect.yMax - 36f, 220f, 36f);
                 TooltipHandler.TipRegion(defaults, "WX_ExcludeDefaultsTip".Translate());
@@ -517,7 +537,16 @@ namespace Weathering.Host
             float lookWidth = lookWidths[0] + 14f + lookWidths[1];
             var look = new Rect(at.xMax - lookWidth - 6f, at.y + 3f, lookWidth, 24f);
             bool lookChanged = false;
-            if (entry.floor)
+            if (entry.floor && left && presetFloors.Contains(entry.name))
+            {
+                TooltipHandler.TipRegion(look, "WX_ExcludePresetTip".Translate());
+                GUI.color = new Color(1f, 1f, 1f, 0.6f);
+                Text.Anchor = TextAnchor.MiddleRight;
+                Widgets.Label(look, "WX_ExcludePreset".Translate());
+                Text.Anchor = TextAnchor.UpperLeft;
+                GUI.color = Color.white;
+            }
+            else if (entry.floor)
             {
                 TooltipHandler.TipRegion(look, "WX_ExcludeFloorTip".Translate());
                 GUI.color = new Color(1f, 1f, 1f, 0.6f);

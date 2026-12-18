@@ -224,10 +224,62 @@ namespace Weathering.Render
 
         internal readonly HashSet<int> Marked = new HashSet<int>();
 
+        private readonly Dictionary<int, Noted> shown = new Dictionary<int, Noted>();
+
+        private struct Noted
+        {
+            public byte most, due;
+            public long stamp;
+        }
+
+        private static long StampNow { get { return ((long)DevSerial << 32) | (uint)Tuning.Version; } }
+
         internal void Mark(int id, bool shows)
         {
             if (shows) Marked.Add(id);
-            else Marked.Remove(id);
+            else
+            {
+                Marked.Remove(id);
+                shown.Remove(id);
+            }
+        }
+
+        internal void Mark(int id, byte most, byte due)
+        {
+            if (most >= Channel.MinVisible)
+            {
+                Marked.Add(id);
+                shown[id] = new Noted { most = most, due = due, stamp = StampNow };
+            }
+            else
+            {
+                Marked.Remove(id);
+                shown.Remove(id);
+            }
+        }
+
+        internal void MarkMore(int id, byte most, byte due)
+        {
+            if (most < Channel.MinVisible) return;
+            Marked.Add(id);
+            long stamp = StampNow;
+            Noted before;
+            if (!shown.TryGetValue(id, out before) || before.stamp != stamp)
+                shown[id] = new Noted { most = most, due = due, stamp = stamp };
+            else if (before.most < most || before.due < due)
+                shown[id] = new Noted { most = before.most > most ? before.most : most, due = before.due > due ? before.due : due, stamp = stamp };
+        }
+
+        internal byte ShownOf(int id)
+        {
+            Noted noted;
+            return shown.TryGetValue(id, out noted) && noted.stamp == StampNow ? noted.due : (byte)0;
+        }
+
+        internal byte DrawnOf(int id)
+        {
+            Noted noted;
+            return shown.TryGetValue(id, out noted) && noted.stamp == StampNow ? noted.most : (byte)0;
         }
 
         internal readonly HashSet<int> MarkedCells = new HashSet<int>();
@@ -268,6 +320,7 @@ namespace Weathering.Render
         {
             int id = building.thingIDNumber;
             Marked.Remove(id);
+            shown.Remove(id);
             Realtime.Forget(id);
             CellRect around = building.OccupiedRect().ExpandedBy(FloorRule.Radius).ClipInsideMap(building.Map);
             for (int z = around.minZ / Section.Size; z <= around.maxZ / Section.Size; z++)
@@ -278,6 +331,7 @@ namespace Weathering.Render
         internal void RestoredAll()
         {
             Marked.Clear();
+            shown.Clear();
             MarkedCells.Clear();
             if (floorShown != null) Array.Clear(floorShown, 0, floorShown.Length);
             Realtime.Changed();

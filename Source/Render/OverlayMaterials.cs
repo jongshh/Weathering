@@ -61,7 +61,17 @@ namespace Weathering.Render
             material.SetColor("_WeatheringDust", Look(t.stampDustColor));
             material.SetColor("_WeatheringIvy", Look(IvyColour));
             material.SetVector("_WeatheringStyle", new Vector4(t.mossStyle, t.markStyle, t.softStyle, t.dustStyle));
+            if (IvyLeaves.Ready)
+            {
+                material.SetTexture("_IvyLeaves0", IvyLeaves.Map(0));
+                material.SetTexture("_IvyLeaves1", IvyLeaves.Map(1));
+                material.SetTexture("_IvyLeaves2", IvyLeaves.Map(2));
+            }
+            material.SetVector("_WeatheringLeaves", new Vector4(IvyLeaves.Ready ? 1f : 0f, 0f, 0f, 0f));
+            material.SetVector("_WeatheringCheck", Check);
         }
+
+        internal static Vector4 Check;
 
         internal static Color32 ColorOf(Amounts amounts)
         {

@@ -41,6 +41,20 @@ namespace Weathering.Core
             }
         }
 
+        public byte Most
+        {
+            get
+            {
+                byte most = moss;
+                if (grime > most) most = grime;
+                if (soot > most) most = soot;
+                if (rust > most) most = rust;
+                if (dust > most) most = dust;
+                if (ivy > most) most = ivy;
+                return most;
+            }
+        }
+
         public static byte FromUnit(float value)
         {
             if (!(value > 0f)) return 0;

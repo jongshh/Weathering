@@ -75,9 +75,10 @@ namespace Weathering.Effects
             working = true;
             try
             {
+                Place place = Weatherable.PlaceOf(map, building.Position);
                 amounts = Weatherable.KindOf(building.def) == Weatherable.Kind.None
                     ? default(Amounts)
-                    : WeatheringModel.AmountsFor(building, Weatherable.PlaceOf(map, building.Position), table.facts, table.epochTick);
+                    : WeatheringModel.Edited(building, place, table.facts, WeatheringModel.AmountsFor(building, place, table.facts, table.epochTick));
                 amounts.soot = 0;
             }
             finally
@@ -104,7 +105,7 @@ namespace Weathering.Effects
             {
                 amounts = Weatherable.KindOf(building.def) == Weatherable.Kind.None
                     ? default(Amounts)
-                    : WeatheringModel.AmountsFor(building, place, table.facts, table.epochTick);
+                    : WeatheringModel.Edited(building, place, table.facts, WeatheringModel.AmountsFor(building, place, table.facts, table.epochTick));
                 amounts.soot = 0;
             }
             finally

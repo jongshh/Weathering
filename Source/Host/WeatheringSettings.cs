@@ -74,12 +74,16 @@ namespace Weathering.Host
         public List<string> included = new List<string>();
         public List<string> outlineOnly = new List<string>();
         public List<string> excludedFloors = new List<string>();
+        public List<string> includedFloors = new List<string>();
 
         public override void ExposeData()
         {
             Scribe_Collections.Look(ref excludedFloors, "excludedFloorDefs", LookMode.Value);
             if (excludedFloors == null) excludedFloors = new List<string>();
             if (Scribe.mode == LoadSaveMode.LoadingVars) excludedFloors.RemoveAll(name => string.IsNullOrEmpty(name));
+            Scribe_Collections.Look(ref includedFloors, "includedFloorDefs", LookMode.Value);
+            if (includedFloors == null) includedFloors = new List<string>();
+            if (Scribe.mode == LoadSaveMode.LoadingVars) includedFloors.RemoveAll(name => string.IsNullOrEmpty(name));
             Scribe_Collections.Look(ref excluded, "excludedDefs", LookMode.Value);
             if (excluded == null) excluded = new List<string>();
             if (Scribe.mode == LoadSaveMode.LoadingVars) excluded.RemoveAll(name => string.IsNullOrEmpty(name));

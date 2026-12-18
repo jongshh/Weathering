@@ -5,6 +5,7 @@ using RimWorld.Planet;
 using Verse;
 using Verse.AI;
 using Weathering.Core;
+using Weathering.Model;
 using Weathering.Render;
 using Weathering.Sources;
 
@@ -49,6 +50,7 @@ namespace Weathering.Upkeep
 
         public MapComponent_WeatheringUpkeep(Map map) : base(map)
         {
+            autoOrders.map = map;
         }
 
         internal int Count
@@ -114,6 +116,18 @@ namespace Weathering.Upkeep
             return component != null && AutoRestore.Wanted(component.map, component.zone, component.autoOrders, thing);
         }
 
+        internal static void DesignatedByHand(Map map, Thing thing)
+        {
+            MapComponent_WeatheringUpkeep component = For(map);
+            if (component != null) component.autoOrders.Remove(thing);
+        }
+
+        internal static void DesignatedByHand(Map map, IntVec3 cell)
+        {
+            MapComponent_WeatheringUpkeep component = For(map);
+            if (component != null && cell.InBounds(map)) component.autoOrders.RemoveCell(map.cellIndices.CellToIndex(cell));
+        }
+
         internal static void JobEnded(Thing thing, Map map, JobCondition condition, bool byHand)
         {
             MapComponent_WeatheringUpkeep component = For(map);
@@ -130,7 +144,6 @@ namespace Weathering.Upkeep
             bool ordered = orders.Has(thing);
             if (!ordered && (def == null || map.designationManager.DesignationOn(thing, def) == null)) return;
             int now = Find.TickManager.TicksGame;
-            if (ordered) orders.Remove(thing);
             orders.SetAside(thing, now, AutoRule.AfterFailureTicks);
             if (++orders.failsInRow < AutoRule.MostFailures) return;
             orders.failsInRow = 0;
@@ -162,7 +175,6 @@ namespace Weathering.Upkeep
             bool ordered = orders.HasCell(index);
             if (!ordered && (def == null || map.designationManager.DesignationAt(cell, def) == null)) return;
             int now = Find.TickManager.TicksGame;
-            if (ordered) orders.RemoveCell(index);
             orders.SetAsideCell(index, now, AutoRule.AfterFailureTicks);
             if (++orders.failsInRow < AutoRule.MostFailures) return;
             orders.failsInRow = 0;
@@ -534,7 +546,9 @@ namespace Weathering.Upkeep
         internal void Restore(Building building)
         {
             ledger.Set(building.thingIDNumber, Find.TickManager.TicksGame);
+            Edits.ForgetThing(map, building.thingIDNumber);
             autoOrders.Remove(building);
+            autoOrders.Forget(building);
             MapDrawLayer_WeatheringDriver driver = MapDrawLayer_WeatheringDriver.For(map);
             if (driver != null) driver.Restored(building);
             Action<Building> restored = Restored;
@@ -587,6 +601,7 @@ namespace Weathering.Upkeep
                 if (building == null || !building.Spawned) continue;
                 if (ownedOnly && Weatherable.OwnerOf(building) != Owner.Player) continue;
                 ledger.Set(building.thingIDNumber, now);
+                Edits.ForgetThing(map, building.thingIDNumber);
                 count++;
             }
             if (loose && Tuning.Current.looseChunks)
@@ -614,6 +629,7 @@ namespace Weathering.Upkeep
             }
             if (loose)
             {
+                Edits.ClearCells(map);
                 int cells = map.cellIndices.NumGridCells;
                 for (int index = 0; index < cells; index++)
                 {
@@ -727,7 +743,9 @@ namespace Weathering.Upkeep
                 done = true;
             }
             autoOrders.RemoveCell(index);
+            autoOrders.ForgetCell(index);
             if (!done) return;
+            Edits.ForgetCell(map, cell);
             MapDrawLayer_WeatheringDriver driver = MapDrawLayer_WeatheringDriver.For(map);
             if (driver != null) driver.RestoredAt(cell);
         }
@@ -735,6 +753,7 @@ namespace Weathering.Upkeep
         public override void MapRemoved()
         {
             if (last == this) last = null;
+            Edits.MapGone(map);
             if (listening && map != null && map.events != null)
             {
                 map.events.BuildingDespawned -= OnDespawned;
@@ -762,7 +781,8 @@ namespace Weathering.Upkeep
                         for (int q = queue.Count - 1; q >= 0; q--)
                             if (queue[q].job != null && queue[q].job.def == def) queue.Extract(queue[q].job);
                     }
-                    if (giver != null && pawn.mindState != null && pawn.mindState.priorityWork != null && pawn.mindState.priorityWork.WorkGiver == giver)
+                    if (pawn.mindState != null && pawn.mindState.priorityWork != null && pawn.mindState.priorityWork.WorkGiver != null
+                        && pawn.mindState.priorityWork.WorkGiver == giver)
                         pawn.mindState.priorityWork.Clear();
                     if (pawn.CurJobDef == def) pawn.jobs.EndCurrentJob(JobCondition.InterruptForced, false, true);
                 }

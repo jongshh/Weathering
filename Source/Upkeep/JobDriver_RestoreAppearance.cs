@@ -96,8 +96,7 @@ namespace Weathering.Upkeep
                     if (job.ignoreDesignations) return JobCondition.Ongoing;
                     Map at = pawn.Map;
                     if (at == null) return JobCondition.Incompletable;
-                    if (def != null && at.designationManager.DesignationAt(cell, def) != null) return JobCondition.Ongoing;
-                    return MapComponent_WeatheringUpkeep.AutoWantedCell(at, cell) ? JobCondition.Ongoing : JobCondition.Incompletable;
+                    return UpkeepDefs.OrderedCell(at, cell) ? JobCondition.Ongoing : JobCondition.Incompletable;
                 });
                 yield return Toils_Goto.GotoCell(TargetIndex.A, PathEndMode.Touch);
             }
@@ -108,8 +107,7 @@ namespace Weathering.Upkeep
                     if (job.ignoreDesignations) return JobCondition.Ongoing;
                     Thing thing = job.targetA.Thing;
                     if (thing == null || !thing.Spawned) return JobCondition.Incompletable;
-                    if (def != null && thing.Map.designationManager.DesignationOn(thing, def) != null) return JobCondition.Ongoing;
-                    return MapComponent_WeatheringUpkeep.AutoWanted(thing) ? JobCondition.Ongoing : JobCondition.Incompletable;
+                    return UpkeepDefs.Ordered(thing) ? JobCondition.Ongoing : JobCondition.Incompletable;
                 });
                 this.FailOnDespawnedNullOrForbidden(TargetIndex.A);
                 yield return Toils_Goto.GotoThing(TargetIndex.A, PathEndMode.Touch);
@@ -145,6 +143,7 @@ namespace Weathering.Upkeep
                     MapComponent_WeatheringUpkeep noted = MapComponent_WeatheringUpkeep.For(at);
                     if (noted != null) noted.RestoreCell(cell);
                     if (def != null) at.designationManager.TryRemoveDesignation(cell, def);
+                    if (UpkeepDefs.AutoCellDesignation != null) at.designationManager.TryRemoveDesignation(cell, UpkeepDefs.AutoCellDesignation);
                     return;
                 }
                 var building = job.targetA.Thing as Building;
@@ -153,6 +152,7 @@ namespace Weathering.Upkeep
                 MapComponent_WeatheringUpkeep record = MapComponent_WeatheringUpkeep.For(map);
                 if (record != null) record.Restore(building);
                 if (def != null) map.designationManager.TryRemoveDesignationOn(building, def);
+                if (UpkeepDefs.AutoDesignation != null) map.designationManager.TryRemoveDesignationOn(building, UpkeepDefs.AutoDesignation);
             };
             done.defaultCompleteMode = ToilCompleteMode.Instant;
             yield return done;

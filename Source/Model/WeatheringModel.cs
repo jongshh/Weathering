@@ -93,6 +93,7 @@ namespace Weathering.Model
                 if (owner == Owner.Faction) age += facts.SettlementDays();
                 else if (owner == Owner.Ruin) ancient = true;
             }
+            age = CellAge(map, cell, age);
             return AmountModel.Compute(new AmountInput
             {
                 ageDays = age,
@@ -145,6 +146,7 @@ namespace Weathering.Model
                 if (owner == Owner.Faction) age += facts.SettlementDays();
                 else if (owner == Owner.Ruin) ancient = true;
             }
+            age = CellAge(map, cell, age);
             Amounts answer = AmountModel.Compute(new AmountInput
             {
                 ageDays = age,
@@ -186,6 +188,12 @@ namespace Weathering.Model
 
         internal static byte SootFor(Building thing, IntVec3 at, List<SootSource> sources, MapFacts facts, int epochTick, bool burned, int salt = 0)
         {
+            byte soot = NaturalSoot(thing, at, sources, facts, epochTick, burned, salt);
+            return Edits.None ? soot : EditedSoot(thing, at, facts, soot);
+        }
+
+        private static byte NaturalSoot(Building thing, IntVec3 at, List<SootSource> sources, MapFacts facts, int epochTick, bool burned, int salt)
+        {
             Tuning tuning = Tuning.Current;
             if (!tuning.enabled || !tuning.soot) return 0;
             if (SootFacts.HearthHeat(thing.def) > 0f) return 0;
@@ -226,6 +234,76 @@ namespace Weathering.Model
             if (value == 0) return 0;
             Func<Building, Amounts, Amounts> adjust = Adjust;
             return adjust != null ? adjust(thing, new Amounts(0, 0, value, 0)).soot : value;
+        }
+
+        internal static Amounts Edited(Building building, Place place, MapFacts facts, Amounts shown)
+        {
+            if (Edits.None) return shown;
+            Edit edit = Edits.OfThing(building.Map, building.thingIDNumber);
+            if (edit == null || !edit.ChannelsTouched) return shown;
+            Tuning tuning = Tuning.Current;
+            if (!tuning.enabled || !Allowed(place, Weatherable.OwnerOf(building), facts)) return shown;
+            Amounts edited = Said(building, EditRule.Switched(EditRule.Apply(shown, edit), tuning));
+            edited.soot = shown.soot;
+            return edited;
+        }
+
+        private static byte EditedSoot(Building thing, IntVec3 at, MapFacts facts, byte soot)
+        {
+            Edit edit = Edits.OfThing(thing.Map, thing.thingIDNumber);
+            if (edit == null || !edit.ChannelsTouched) return soot;
+            Tuning tuning = Tuning.Current;
+            if (!tuning.enabled || !tuning.soot || SootFacts.HearthHeat(thing.def) > 0f) return soot;
+            Map map = thing.Map;
+            if (map == null || !at.InBounds(map) || !Allowed(Weatherable.PlaceOf(map, at), Weatherable.OwnerOf(thing), facts)) return soot;
+            return Said(thing, new Amounts(0, 0, EditRule.Apply(soot, edit, EditRule.Soot), 0)).soot;
+        }
+
+        internal static Amounts EditedCell(Map map, IntVec3 cell, Place place, MapFacts facts, Amounts shown, ThingDef def = null)
+        {
+            if (Edits.None) return shown;
+            Edit edit = Edits.OfCell(map, cell);
+            if (edit == null || !edit.ChannelsTouched) return shown;
+            Tuning tuning = Tuning.Current;
+            if (!tuning.enabled || !Allowed(place, Weatherable.OwnerOf(map), facts)) return shown;
+            Func<ThingDef, bool> leftOut = LeftOut;
+            if (def != null && leftOut != null && leftOut(def)) return shown;
+            return EditRule.Switched(EditRule.Apply(shown, edit), tuning);
+        }
+
+        internal static bool Edited(Thing thing)
+        {
+            if (Edits.None) return false;
+            Edit edit = Edits.OfThing(thing.Map, thing.thingIDNumber);
+            return edit != null && edit.ChannelsTouched;
+        }
+
+        internal static bool EditedAt(Map map, IntVec3 cell)
+        {
+            if (Edits.None) return false;
+            Edit edit = Edits.OfCell(map, cell);
+            return edit != null && edit.ChannelsTouched;
+        }
+
+        private static float CellAge(Map map, IntVec3 cell, float age)
+        {
+            if (Edits.None) return age;
+            Edit edit = Edits.OfCell(map, cell);
+            return edit != null && edit.AgeTouched ? EditRule.AgeDays(age, edit) : age;
+        }
+
+        private static Amounts Said(Building building, Amounts amounts)
+        {
+            Func<Building, Amounts, Amounts> adjust = Adjust;
+            if (adjust == null) return amounts;
+            Amounts word = adjust(building, new Amounts(255, 255, 255, 255, 255, 255));
+            if (word.moss < Channel.MinVisible) amounts.moss = 0;
+            if (word.grime < Channel.MinVisible) amounts.grime = 0;
+            if (word.soot < Channel.MinVisible) amounts.soot = 0;
+            if (word.rust < Channel.MinVisible) amounts.rust = 0;
+            if (word.dust < Channel.MinVisible) amounts.dust = 0;
+            if (word.ivy < Channel.MinVisible) amounts.ivy = 0;
+            return amounts;
         }
 
         private static float RustOfMaterial(ThingDef material)
@@ -376,6 +454,9 @@ namespace Weathering.Model
                 ancient = false;
                 age = facts.SettlementDays() + Schedule.AgeDays(epochTick, facts.generationTick) + added;
             }
+            Edit edit = Edits.None ? null : Edits.OfThing(building.Map, building.thingIDNumber);
+            bool aged = edit != null && edit.AgeTouched;
+            if (aged) age = EditRule.AgeDays(age, edit);
             if (notBefore >= 0 && (ancient || start > 0f || spawned < notBefore))
             {
                 ancient = false;
@@ -387,8 +468,11 @@ namespace Weathering.Model
             bool shipped = landed != ShipLedger.None;
             float landedDays = 0f;
             if (shipped)
+            {
                 landedDays = Schedule.AgeDays(epochTick, landed)
                     + (building.thingIDNumber <= AgeOffsetMaxId && landed < AgeOffsetSinceTick ? AgeOffsetTicks / (float)Schedule.TicksPerDay : 0f);
+                if (aged) landedDays = EditRule.AgeDays(landedDays, edit);
+            }
             return new AmountInput
             {
                 ageDays = age,

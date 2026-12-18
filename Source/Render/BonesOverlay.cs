@@ -45,6 +45,11 @@ namespace Weathering.Render
         internal int corpses, quads;
         internal bool Active { get { return wasOn; } }
 
+        internal void WeighAgain()
+        {
+            foreach (Entry entry in known.Values) entry.stamp = long.MinValue;
+        }
+
         internal bool TryShown(int id, out Amounts amounts, out int planes, out int clothes)
         {
             Entry entry;
@@ -195,6 +200,7 @@ namespace Weathering.Render
             Place place = Weatherable.PlaceOf(map, entry.cell);
             Amounts amounts = WeatheringModel.AmountsForLoose(corpse.def, MaterialKind.Stone, map, entry.cell, place, moment.facts, moment.epochTick, placed);
             amounts = WeatheringModel.Weathered(amounts, moment.weather, place);
+            amounts = WeatheringModel.EditedCell(map, entry.cell, place, moment.facts, amounts, corpse.def);
             amounts.soot = 0;
             amounts.rust = 0;
             entry.amounts = amounts;

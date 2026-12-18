@@ -10,23 +10,18 @@ namespace Weathering.Upkeep
 {
     internal sealed class AutoOrders
     {
+        internal Map map;
         private readonly List<Building> list = new List<Building>();
-        private readonly HashSet<int> ids = new HashSet<int>();
+        private readonly Dictionary<int, int> placed = new Dictionary<int, int>();
         private readonly List<int> cells = new List<int>();
-        private readonly HashSet<int> cellSet = new HashSet<int>();
-        private readonly List<int> givenUpCells = new List<int>();
+        private readonly Dictionary<int, int> cellPlaced = new Dictionary<int, int>();
         internal int mode = AutoRestore.Off, tuning = -1;
         internal float threshold = -1f;
         internal int check;
+        internal bool adopted;
 
-        private struct Passes
-        {
-            internal int count, last;
-        }
-
-        private readonly Dictionary<int, Passes> passed = new Dictionary<int, Passes>();
         private readonly Dictionary<int, int> setAside = new Dictionary<int, int>();
-        private readonly List<Building> givenUp = new List<Building>();
+        private readonly HashSet<int> declined = new HashSet<int>();
         private readonly List<int> expired = new List<int>();
         private int pruneAt = 512;
         internal int failsInRow, pausedUntil;
@@ -36,39 +31,49 @@ namespace Weathering.Upkeep
             get { return setAside.Count; }
         }
 
+        internal int DeclinedCount
+        {
+            get { return declined.Count; }
+        }
+
+        internal void Decline(Thing thing)
+        {
+            if (thing != null) declined.Add(thing.thingIDNumber);
+        }
+
+        internal void DeclineCell(int index)
+        {
+            declined.Add(CellKey(index));
+        }
+
+        internal bool IsDeclined(Thing thing)
+        {
+            return thing != null && declined.Count > 0 && declined.Contains(thing.thingIDNumber);
+        }
+
+        internal bool IsDeclinedCell(int index)
+        {
+            return declined.Count > 0 && declined.Contains(CellKey(index));
+        }
+
+        internal void Forget(Thing thing)
+        {
+            if (thing != null && declined.Count > 0) declined.Remove(thing.thingIDNumber);
+        }
+
+        internal void ForgetCell(int index)
+        {
+            if (declined.Count > 0) declined.Remove(CellKey(index));
+        }
+
         internal static int CellKey(int index)
         {
             return -1 - index;
         }
 
-        internal void Passed(Building building, int now)
+        internal bool Paused(int now)
         {
-            if (PassedKey(building.thingIDNumber, now)) givenUp.Add(building);
-        }
-
-        internal void PassedCell(int index, int now)
-        {
-            if (PassedKey(CellKey(index), now)) givenUpCells.Add(index);
-        }
-
-        private bool PassedKey(int key, int now)
-        {
-            Passes passes;
-            passed.TryGetValue(key, out passes);
-            bool before = passes.count >= AutoRule.MostPasses;
-            bool over = AutoRule.PassedOver(ref passes.count, ref passes.last, now);
-            passed[key] = passes;
-            return over && !before;
-        }
-
-        internal void Takeable(Building building)
-        {
-            if (passed.Count > 0) passed.Remove(building.thingIDNumber);
-        }
-
-        internal void TakeableCell(int index)
-        {
-            if (passed.Count > 0) passed.Remove(CellKey(index));
+            return pausedUntil > now && pausedUntil - now <= AutoRule.AfterFailureTicks;
         }
 
         internal bool IsSetAside(Thing thing, int now)
@@ -86,7 +91,7 @@ namespace Weathering.Upkeep
             if (setAside.Count == 0) return false;
             int until;
             if (!setAside.TryGetValue(key, out until)) return false;
-            if (until > now && until - now <= AutoRule.SetAsideTicks) return true;
+            if (until > now && until - now <= AutoRule.AfterFailureTicks) return true;
             setAside.Remove(key);
             return false;
         }
@@ -108,35 +113,12 @@ namespace Weathering.Upkeep
             {
                 expired.Clear();
                 foreach (KeyValuePair<int, int> pair in setAside)
-                    if (pair.Value <= now || pair.Value - now > AutoRule.SetAsideTicks) expired.Add(pair.Key);
+                    if (pair.Value <= now || pair.Value - now > AutoRule.AfterFailureTicks) expired.Add(pair.Key);
                 for (int i = 0; i < expired.Count; i++) setAside.Remove(expired[i]);
                 expired.Clear();
                 pruneAt = setAside.Count * 2 > 512 ? setAside.Count * 2 : 512;
             }
             setAside[key] = now + ticks;
-        }
-
-        internal void DropGivenUp(int now)
-        {
-            if (givenUp.Count == 0) return;
-            for (int i = 0; i < givenUp.Count; i++)
-            {
-                Building building = givenUp[i];
-                Passes passes;
-                if (building == null || !passed.TryGetValue(building.thingIDNumber, out passes) || passes.count < AutoRule.MostPasses) continue;
-                Remove(building);
-                SetAside(building, now, AutoRule.SetAsideTicks);
-            }
-            givenUp.Clear();
-            for (int i = 0; i < givenUpCells.Count; i++)
-            {
-                int index = givenUpCells[i];
-                Passes passes;
-                if (!passed.TryGetValue(CellKey(index), out passes) || passes.count < AutoRule.MostPasses) continue;
-                RemoveCell(index);
-                SetAsideCell(index, now, AutoRule.SetAsideTicks);
-            }
-            givenUpCells.Clear();
         }
 
         internal int CellCount
@@ -151,19 +133,32 @@ namespace Weathering.Upkeep
 
         internal bool HasCell(int index)
         {
-            return cells.Count > 0 && cellSet.Contains(index);
+            return cells.Count > 0 && cellPlaced.ContainsKey(index);
         }
 
-        internal void AddCell(int index)
+        internal void AddCell(int index, int now)
         {
-            if (cellSet.Add(index)) cells.Add(index);
+            if (cellPlaced.ContainsKey(index)) return;
+            DesignationDef def = UpkeepDefs.AutoCellDesignation;
+            if (def == null || map == null) return;
+            IntVec3 cell = map.cellIndices.IndexToCell(index);
+            if (map.designationManager.DesignationAt(cell, def) == null) map.designationManager.AddDesignation(new Designation(cell, def, null));
+            cellPlaced[index] = now;
+            cells.Add(index);
         }
 
         internal void RemoveCell(int index)
         {
-            if (cells.Count == 0 || !cellSet.Remove(index)) return;
-            passed.Remove(CellKey(index));
+            if (cells.Count == 0 || !cellPlaced.Remove(index)) return;
             cells.Remove(index);
+            DesignationDef def = UpkeepDefs.AutoCellDesignation;
+            if (def != null && map != null) map.designationManager.TryRemoveDesignation(map.cellIndices.IndexToCell(index), def);
+        }
+
+        internal bool MarkedCell(int index)
+        {
+            DesignationDef def = UpkeepDefs.AutoCellDesignation;
+            return def != null && map != null && map.designationManager.DesignationAt(map.cellIndices.IndexToCell(index), def) != null;
         }
 
         internal int checkCell;
@@ -180,40 +175,89 @@ namespace Weathering.Upkeep
 
         internal bool Has(Thing thing)
         {
-            return thing != null && list.Count > 0 && ids.Contains(thing.thingIDNumber);
+            return thing != null && list.Count > 0 && placed.ContainsKey(thing.thingIDNumber);
         }
 
-        internal void Add(Building building)
+        internal void Add(Building building, int now)
         {
-            if (ids.Add(building.thingIDNumber)) list.Add(building);
+            if (placed.ContainsKey(building.thingIDNumber)) return;
+            DesignationDef def = UpkeepDefs.AutoDesignation;
+            if (def == null || map == null || building.Map != map) return;
+            if (map.designationManager.DesignationOn(building, def) == null) map.designationManager.AddDesignation(new Designation(building, def, null));
+            placed[building.thingIDNumber] = now;
+            list.Add(building);
         }
 
         internal void Remove(Thing thing)
         {
-            if (thing == null || list.Count == 0 || !ids.Remove(thing.thingIDNumber)) return;
-            passed.Remove(thing.thingIDNumber);
+            if (thing == null || list.Count == 0 || !placed.Remove(thing.thingIDNumber)) return;
             for (int i = list.Count - 1; i >= 0; i--)
                 if (list[i] == thing)
                 {
                     list.RemoveAt(i);
                     break;
                 }
+            DesignationDef def = UpkeepDefs.AutoDesignation;
+            if (def != null && map != null) map.designationManager.TryRemoveDesignationOn(thing, def);
+        }
+
+        internal bool Marked(Thing thing)
+        {
+            DesignationDef def = UpkeepDefs.AutoDesignation;
+            return def != null && map != null && map.designationManager.DesignationOn(thing, def) != null;
+        }
+
+        internal void Adopt(int now)
+        {
+            adopted = true;
+            if (map == null || map.designationManager == null) return;
+            DesignationDef def = UpkeepDefs.AutoDesignation;
+            if (def != null)
+                foreach (Designation designation in map.designationManager.designationsByDef[def])
+                {
+                    Building building = designation.target.Thing as Building;
+                    if (building == null || !building.Spawned || building.Map != map || placed.ContainsKey(building.thingIDNumber)) continue;
+                    placed[building.thingIDNumber] = now;
+                    list.Add(building);
+                }
+            DesignationDef cellDef = UpkeepDefs.AutoCellDesignation;
+            if (cellDef != null)
+                foreach (Designation designation in map.designationManager.designationsByDef[cellDef])
+                {
+                    if (designation.target.HasThing || !designation.target.Cell.InBounds(map)) continue;
+                    int index = map.cellIndices.CellToIndex(designation.target.Cell);
+                    if (cellPlaced.ContainsKey(index)) continue;
+                    cellPlaced[index] = now;
+                    cells.Add(index);
+                }
         }
 
         internal void Clear()
         {
-            passed.Clear();
             setAside.Clear();
             pruneAt = 512;
-            givenUp.Clear();
-            givenUpCells.Clear();
             failsInRow = 0;
             pausedUntil = 0;
             cells.Clear();
-            cellSet.Clear();
-            if (list.Count == 0) return;
+            cellPlaced.Clear();
             list.Clear();
-            ids.Clear();
+            placed.Clear();
+            TakeOff(UpkeepDefs.AutoDesignation);
+            TakeOff(UpkeepDefs.AutoCellDesignation);
+        }
+
+        internal void ClearCells()
+        {
+            cells.Clear();
+            cellPlaced.Clear();
+            TakeOff(UpkeepDefs.AutoCellDesignation);
+        }
+
+        private void TakeOff(DesignationDef def)
+        {
+            if (def == null || map == null || map.designationManager == null) return;
+            List<Designation> held = map.designationManager.designationsByDef[def];
+            if (held != null && held.Count > 0) map.designationManager.RemoveAllDesignationsOfDef(def);
         }
     }
 
@@ -223,8 +267,6 @@ namespace Weathering.Upkeep
 
         internal static int Mode;
         internal static float Threshold = AutoRule.Default;
-
-        internal static Func<Building, Amounts> AmountOf;
 
         private const double BudgetMs = 0.05;
 
@@ -283,9 +325,9 @@ namespace Weathering.Upkeep
         {
             int mode = Mode;
             DesignationDef def = UpkeepDefs.BridgeDesignation;
-            if (mode == Off || !UpkeepSwitch.Enabled || def == null || UpkeepDefs.Job == null)
+            if (mode == Off || !UpkeepSwitch.Enabled || def == null || UpkeepDefs.AutoCellDesignation == null || UpkeepDefs.Job == null)
             {
-                if (orders.CellCount > 0) ClearCells(orders);
+                orders.ClearCells();
                 return;
             }
             Area home = null;
@@ -293,7 +335,7 @@ namespace Weathering.Upkeep
             {
                 if (zone == null || zone.Count == 0)
                 {
-                    ClearCells(orders);
+                    orders.ClearCells();
                     return;
                 }
             }
@@ -302,23 +344,29 @@ namespace Weathering.Upkeep
                 home = map.areaManager != null ? map.areaManager.Home : null;
                 if (home == null || home.TrueCount == 0)
                 {
-                    ClearCells(orders);
+                    orders.ClearCells();
                     return;
                 }
             }
             CellIndices indices = map.cellIndices;
+            DesignationManager designations = map.designationManager;
             int held = orders.CellCount;
             if (held > 0)
             {
                 if (orders.checkCell >= held || orders.checkCell < 0) orders.checkCell = 0;
                 int again = orders.CellAt(orders.checkCell);
                 IntVec3 at = indices.IndexToCell(again);
-                if (!InRangeCell(mode, home, zone, at) || !MapComponent_WeatheringUpkeep.Restorable(map, at)) orders.RemoveCell(again);
+                if (!InRangeCell(mode, home, zone, at) || !MapComponent_WeatheringUpkeep.Restorable(map, at) || designations.DesignationAt(at, def) != null)
+                    orders.RemoveCell(again);
+                else if (!orders.MarkedCell(again))
+                {
+                    orders.RemoveCell(again);
+                    orders.DeclineCell(again);
+                }
                 else orders.checkCell++;
             }
             MapDrawLayer_WeatheringDriver driver = MapDrawLayer_WeatheringDriver.For(map);
             if (driver == null) return;
-            DesignationManager designations = map.designationManager;
             List<Designation> waiting = designations.designationsByDef[def];
             DesignationDef thingDef = UpkeepDefs.Designation;
             List<Designation> waitingThings = thingDef != null ? designations.designationsByDef[thingDef] : null;
@@ -332,19 +380,17 @@ namespace Weathering.Upkeep
             {
                 int look = size < CellsPerFrame ? size : CellsPerFrame;
                 long began = Meter.Now();
-                var amounts = new Amounts();
                 for (int i = 0; i < look; i++)
                 {
                     if (cursor >= size || cursor < 0) cursor = 0;
                     int index = cursor++;
                     byte shown = driver.FloorShownAt(index);
                     if (shown < Channel.MinVisible) continue;
-                    amounts.moss = shown;
-                    if (!AutoRule.Due(amounts, threshold) || orders.HasCell(index) || orders.IsSetAsideCell(index, now)) continue;
+                    if (!AutoRule.Due(shown, threshold) || orders.HasCell(index) || orders.IsDeclinedCell(index) || orders.IsSetAsideCell(index, now)) continue;
                     IntVec3 cell = indices.IndexToCell(index);
                     if (!InRangeCell(mode, home, zone, cell) || cell.Fogged(map) || designations.DesignationAt(cell, def) != null) continue;
                     if (!MapComponent_WeatheringUpkeep.Restorable(map, cell)) continue;
-                    orders.AddCell(index);
+                    orders.AddCell(index, now);
                     OrderedCells++;
                     if (--room <= 0) break;
                     if (Meter.Ms(Meter.Now() - began) >= CellBudgetMs) break;
@@ -354,11 +400,6 @@ namespace Weathering.Upkeep
             {
                 Meter.End(Meter.Auto);
             }
-        }
-
-        private static void ClearCells(AutoOrders orders)
-        {
-            for (int i = orders.CellCount - 1; i >= 0; i--) orders.RemoveCell(orders.CellAt(i));
         }
 
         internal static bool Wanted(Map map, RestoreZone zone, AutoOrders orders, Thing thing)
@@ -374,15 +415,21 @@ namespace Weathering.Upkeep
         internal static void Step(Map map, RestoreZone zone, AutoOrders orders, ref int cursor, int now, Predicate<Building> includes = null)
         {
             int mode = Mode;
-            Func<Building, Amounts> amountOf = AmountOf;
             DesignationDef def = UpkeepDefs.Designation;
-            if (mode == Off || !UpkeepSwitch.Enabled || amountOf == null || def == null || UpkeepDefs.Job == null)
+            if (mode == Off || !UpkeepSwitch.Enabled || def == null || UpkeepDefs.AutoDesignation == null || UpkeepDefs.Job == null)
             {
                 orders.Clear();
                 return;
             }
             float threshold = Threshold;
-            if (orders.mode != mode || orders.threshold != threshold || orders.tuning != Tuning.Version)
+            if (!orders.adopted)
+            {
+                orders.mode = mode;
+                orders.threshold = threshold;
+                orders.tuning = Tuning.Version;
+                orders.Adopt(now);
+            }
+            else if (orders.mode != mode || orders.threshold != threshold || orders.tuning != Tuning.Version)
             {
                 orders.Clear();
                 orders.mode = mode;
@@ -407,7 +454,6 @@ namespace Weathering.Upkeep
                     return;
                 }
             }
-            orders.DropGivenUp(now);
             if (includes != null && orders.Count > 0)
             {
                 Meter.Begin(Meter.Auto);
@@ -424,18 +470,26 @@ namespace Weathering.Upkeep
                     Meter.End(Meter.Auto);
                 }
             }
+            DesignationManager designations = map.designationManager;
             int held = orders.Count;
             if (held > 0)
             {
                 if (orders.check >= held || orders.check < 0) orders.check = 0;
                 Building again = orders.At(orders.check);
-                if (again == null || !again.Spawned || !InRange(mode, home, zone, again)) orders.Remove(again);
+                if (again == null || !again.Spawned || !InRange(mode, home, zone, again) || designations.DesignationOn(again, def) != null)
+                    orders.Remove(again);
+                else if (!orders.Marked(again))
+                {
+                    orders.Remove(again);
+                    orders.Decline(again);
+                }
                 else orders.check++;
             }
             List<Building> buildings = map.listerBuildings.allBuildingsColonist;
             int count = buildings.Count;
             if (count == 0) return;
-            DesignationManager designations = map.designationManager;
+            MapDrawLayer_WeatheringDriver driver = MapDrawLayer_WeatheringDriver.For(map);
+            if (driver == null) return;
             List<Designation> waiting = designations.designationsByDef[def];
             int room = AutoRule.MostWaiting - orders.Count - (waiting != null ? waiting.Count : 0);
             if (room <= 0) return;
@@ -453,12 +507,12 @@ namespace Weathering.Upkeep
                     Looked++;
                     if (building == null || !building.Spawned) continue;
                     IntVec3 at = building.Position;
-                    if (!InRange(mode, home, zone, building) || orders.IsSetAside(building, now)) continue;
+                    if (!InRange(mode, home, zone, building) || orders.IsDeclined(building) || orders.IsSetAside(building, now)) continue;
                     if (includes != null && !includes(building)) continue;
-                    bool due = AutoRule.Due(amountOf(building), threshold);
+                    bool due = AutoRule.Due(driver.ShownOf(building.thingIDNumber), threshold);
                     if (due && !orders.Has(building) && !at.Fogged(map) && !building.IsForbidden(player) && designations.DesignationOn(building, def) == null)
                     {
-                        orders.Add(building);
+                        orders.Add(building, now);
                         Ordered++;
                         if (--room <= 0) break;
                     }

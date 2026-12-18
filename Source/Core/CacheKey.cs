@@ -63,6 +63,14 @@ namespace Weathering.Core
                 + "|h=" + WallBandGenerator.Height.ToString(CultureInfo.InvariantCulture));
         }
 
+        internal static ulong OfIvyLeaves(int grid)
+        {
+            return Hash.Fnv1a("wxi|fmt=" + CacheFile.FormatVersion.ToString(CultureInfo.InvariantCulture)
+                + "|gen=" + IvyLeafGenerator.Version.ToString(CultureInfo.InvariantCulture)
+                + "|grid=" + grid.ToString(CultureInfo.InvariantCulture)
+                + "|side=" + IvyLeafGenerator.Side(grid).ToString(CultureInfo.InvariantCulture));
+        }
+
         internal static string FileName(ulong key)
         {
             return key.ToString("x16", CultureInfo.InvariantCulture) + CacheFile.Extension;

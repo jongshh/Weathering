@@ -159,7 +159,7 @@ namespace Weathering.Host
                 Find.WindowStack.Add(new ExcludeWindow(s));
             }
             Text.Anchor = TextAnchor.MiddleLeft;
-            Widgets.Label(new Rect(open.x + 272f, open.y, open.width - 272f, open.height), "WX_ExcludeCount".Translate(((s.excluded != null ? s.excluded.Count : 0) + (s.excludedFloors != null ? s.excludedFloors.Count : 0) + ApiBridge.LeftOutByDefaultCount).ToString()));
+            Widgets.Label(new Rect(open.x + 272f, open.y, open.width - 272f, open.height), "WX_ExcludeCount".Translate(((s.excluded != null ? s.excluded.Count : 0) + (s.excludedFloors != null ? s.excludedFloors.Count : 0) + ApiBridge.LeftOutByDefaultCount + ApiBridge.FloorsLeftOutByDefaultCount).ToString()));
             Text.Anchor = TextAnchor.UpperLeft;
             End(list, box, 7);
         }
@@ -170,7 +170,8 @@ namespace Weathering.Host
             Check(box, "WX_RestoreOrder", ref s.restoreOrder);
             Check(box, "WX_RestoreGizmo", ref s.restoreGizmo);
             s.autoRestore = Choice(box, "WX_AutoRestore", s.autoRestore, AutoKeys);
-            s.autoThreshold = Slider(box, "WX_AutoThreshold", Mathf.Clamp(s.autoThreshold, AutoRule.Least, AutoRule.Most), AutoRule.Least, AutoRule.Most, 0.05f, Percent(s.autoThreshold));
+            s.autoThreshold = Slider(box, "WX_AutoThreshold", Mathf.Clamp(s.autoThreshold, AutoRule.Least, AutoRule.Most), AutoRule.Least, AutoRule.Most, 0.05f,
+                s.autoThreshold < 0.025f ? "WX_AutoThresholdVisible".Translate().ToString() : Percent(s.autoThreshold));
             End(list, box, 4);
         }
 

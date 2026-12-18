@@ -11,7 +11,7 @@ namespace Weathering.Core
 
     internal static class SootRule
     {
-        internal const float DaysToFull = 30f;
+        internal const float DaysToFull = 120f;
         internal const float OpenSky = 0.5f;
 
         internal const float BurnedFloor = 0.8f;

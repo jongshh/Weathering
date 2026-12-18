@@ -75,17 +75,38 @@ namespace Weathering.Upkeep
             List<Thing> here = map.thingGrid.ThingsListAt(c);
             for (int i = 0; i < here.Count; i++)
                 if (CanDesignateThing(here[i]).Accepted) DesignateThing(here[i]);
-            if (CanDesignateGround(map, c)) map.designationManager.AddDesignation(new Designation(c, UpkeepDefs.BridgeDesignation, null));
+            if (CanDesignateGround(map, c))
+            {
+                MapComponent_WeatheringUpkeep.DesignatedByHand(map, c);
+                map.designationManager.AddDesignation(new Designation(c, UpkeepDefs.BridgeDesignation, null));
+            }
         }
 
         public override void DesignateThing(Thing t)
         {
+            MapComponent_WeatheringUpkeep.DesignatedByHand(Map, t);
             Map.designationManager.AddDesignation(new Designation(t, Designation, null));
         }
 
         public override void SelectedUpdate()
         {
             GenUI.RenderMouseoverBracket();
+        }
+
+        private readonly List<IntVec3> groundCells = new List<IntVec3>();
+
+        public override void RenderHighlight(List<IntVec3> dragCells)
+        {
+            DesignatorUtility.RenderHighlightOverSelectableThings(this, dragCells);
+            Map map = Map;
+            groundCells.Clear();
+            if (map == null || dragCells == null) return;
+            for (int i = 0; i < dragCells.Count; i++)
+            {
+                IntVec3 c = dragCells[i];
+                if (c.InBounds(map) && !c.Fogged(map) && CanDesignateGround(map, c)) groundCells.Add(c);
+            }
+            if (groundCells.Count > 0) DesignatorUtility.RenderHighlightOverSelectableCells(this, groundCells);
         }
     }
 }

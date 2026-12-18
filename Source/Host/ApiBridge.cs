@@ -347,26 +347,52 @@ namespace Weathering.Host
         }
 
         private static string[] floorNames = new string[0];
+        private static string[] floorBackNames = new string[0];
         private static readonly HashSet<TerrainDef> floorsOut = new HashSet<TerrainDef>();
-        private static bool floorsKnown = true;
+        private static bool floorsKnown;
+        private static int floorPresetOut = -1;
 
         internal static int FloorsLeftOutCount { get { return floorNames.Length; } }
+        internal static int FloorsPutBackCount { get { return floorBackNames.Length; } }
 
         internal static void LeaveOutFloors(ICollection<string> names, bool weighAgain)
         {
+            LeaveOutFloors(names, floorBackNames, weighAgain);
+        }
+
+        internal static void LeaveOutFloors(ICollection<string> names, ICollection<string> back, bool weighAgain)
+        {
             var next = new string[names != null ? names.Count : 0];
             if (names != null) names.CopyTo(next, 0);
+            var nextBack = new string[back != null ? back.Count : 0];
+            if (back != null) back.CopyTo(nextBack, 0);
             floorNames = next;
+            floorBackNames = nextBack;
             floorsOut.Clear();
-            floorsKnown = next.Length == 0;
-            FloorFacts.LeftOut = next.Length == 0 ? (Func<TerrainDef, bool>)null : FloorLeftOut;
+            floorsKnown = false;
+            floorPresetOut = -1;
+            FloorFacts.LeftOut = FloorLeftOut;
             if (weighAgain) Tuning.Set(Tuning.Current);
+        }
+
+        internal static bool FloorLeftOutByDefault(TerrainDef def)
+        {
+            WeatheringExtension extension = def != null ? def.GetModExtension<WeatheringExtension>() : null;
+            return extension != null && extension.excludeByDefault;
+        }
+
+        private static bool FloorExcluded(TerrainDef def)
+        {
+            WeatheringExtension extension = def != null ? def.GetModExtension<WeatheringExtension>() : null;
+            return extension != null && extension.exclude;
         }
 
         private static bool FloorLeftOut(TerrainDef def)
         {
             if (!floorsKnown)
             {
+                List<TerrainDef> terrains = DefDatabase<TerrainDef>.AllDefsListForReading;
+                if (terrains.Count == 0) return false;
                 floorsKnown = true;
                 floorsOut.Clear();
                 for (int i = 0; i < floorNames.Length; i++)
@@ -374,8 +400,35 @@ namespace Weathering.Host
                     TerrainDef named = string.IsNullOrEmpty(floorNames[i]) ? null : DefDatabase<TerrainDef>.GetNamedSilentFail(floorNames[i]);
                     if (named != null) floorsOut.Add(named);
                 }
+                var back = new HashSet<string>(floorBackNames);
+                for (int i = 0; i < terrains.Count; i++)
+                {
+                    TerrainDef terrain = terrains[i];
+                    if (terrain == null || !FloorFacts.Weathers(terrain)) continue;
+                    if (FloorExcluded(terrain) || (FloorLeftOutByDefault(terrain) && !back.Contains(terrain.defName))) floorsOut.Add(terrain);
+                }
+                if (floorsOut.Count == 0 && FloorFacts.LeftOut == (Func<TerrainDef, bool>)FloorLeftOut) FloorFacts.LeftOut = null;
             }
             return floorsOut.Contains(def);
+        }
+
+        internal static int FloorsLeftOutByDefaultCount
+        {
+            get
+            {
+                if (floorPresetOut >= 0) return floorPresetOut;
+                var back = new HashSet<string>(floorBackNames);
+                int count = 0;
+                List<TerrainDef> terrains = DefDatabase<TerrainDef>.AllDefsListForReading;
+                for (int i = 0; i < terrains.Count; i++)
+                {
+                    TerrainDef terrain = terrains[i];
+                    if (terrain == null || !FloorLeftOutByDefault(terrain) || back.Contains(terrain.defName)) continue;
+                    if (FloorFacts.Weathers(terrain)) count++;
+                }
+                floorPresetOut = count;
+                return count;
+            }
         }
 
         private static string[] rimNames = new string[0];
@@ -541,12 +594,13 @@ namespace Weathering.Host
                 Amounts kept;
                 int sides;
                 if (!driver.Memory.TryPeek(Places.Key(id, (Place)p), out kept, out sides) || (sides & 15) == 0) continue;
-                found = WeatheringModel.Weathered(kept, moment.weather, (Place)p);
+                found = WeatheringModel.Edited(building, (Place)p, moment.facts, WeatheringModel.Weathered(kept, moment.weather, (Place)p));
                 return true;
             }
             Place place;
             if (!Weatherable.MostOpenPlace(building, out place)) return false;
-            found = WeatheringModel.Weathered(WeatheringModel.AmountsFor(building, place, moment.facts, moment.epochTick), moment.weather, place);
+            found = WeatheringModel.Edited(building, place, moment.facts,
+                WeatheringModel.Weathered(WeatheringModel.AmountsFor(building, place, moment.facts, moment.epochTick), moment.weather, place));
             return true;
         }
 

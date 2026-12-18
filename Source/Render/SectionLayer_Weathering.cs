@@ -153,15 +153,36 @@ namespace Weathering.Render
             }
             catch (Exception e)
             {
-                Log.ErrorOnce("[Weathering] Baking a section failed: " + e, 0x57580001);
+                CellRect at = section.CellRect;
+                int failed = step;
+                Log.ErrorOnce("[Weathering] Baking a section failed (" + StepNames[failed] + ", section at " + at.minX + "," + at.minZ + Where(e)
+                    + "). Its marks are left out until it is baked again: " + e, 0x57580020 + failed);
                 ClearSubMeshes(MeshParts.All);
             }
             Meter.End(Meter.Bake);
             Dirty = false;
         }
 
+        private const int StepSetup = 0, StepScan = 1, StepSoot = 2, StepThings = 3, StepWalls = 4, StepFloors = 5, StepChunks = 6, StepFinalize = 7;
+        private static readonly string[] StepNames = { "setup", "wall scan", "soot", "things", "walls", "floors", "chunks", "finalize" };
+        private int step;
+
+        private static string Where(Exception e)
+        {
+            string frame = ErrorText.OwnFrame(e.StackTrace);
+            if (frame == null && e.InnerException != null) frame = ErrorText.OwnFrame(e.InnerException.StackTrace);
+            return frame != null ? ", in " + frame : "";
+        }
+
+        private static string In(Exception e)
+        {
+            string where = Where(e);
+            return where.Length > 0 ? " (" + where.Substring(2) + ")" : "";
+        }
+
         private void Bake()
         {
+            step = StepSetup;
             ClearSubMeshes(MeshParts.All);
             quads = 0;
             looseQuads = 0;
@@ -187,11 +208,13 @@ namespace Weathering.Render
             movedSign = PrintCapture.SignStart;
             bool chunks = Tuning.Current.looseChunks;
             BakeStamps(map, driver);
+            step = StepChunks;
             relevantChangeTypes = printsItself || chunks || movable.Count > 0 ? OverlayMaterials.SectionMask | (ulong)RimWorld.MapMeshFlagDefOf.Things : OverlayMaterials.SectionMask;
             chunkSign = chunks ? ChunkSign(map) : 0UL;
             bakedOnce = true;
             owed = false;
             if (driver.ThingsHidden) ShowThings(false);
+            step = StepFinalize;
             long lap = Meter.LapStart();
             FinalizeChanged();
             Meter.Lap(Meter.PartFinalize, lap);
@@ -296,6 +319,7 @@ namespace Weathering.Render
 
         private void BakeStamps(Map map, MapDrawLayer_WeatheringDriver driver)
         {
+            step = StepScan;
             Material material = StampPrinter.Material;
             if (material == null) return;
             long lap = Meter.LapStart();
@@ -374,10 +398,12 @@ namespace Weathering.Render
                 }
             }
             lap = Meter.Lap(Meter.PartScan, lap);
+            step = StepSoot;
             sootSources.Clear();
             SootFacts.Collect(map, own.ExpandedBy(Mathf.CeilToInt(SootRule.MaxDistance)), moment.facts, sootSources);
 
             lap = Meter.Lap(Meter.PartSoot, lap);
+            step = StepThings;
             ThingGrid things = map.thingGrid;
             bool looseChunks = Tuning.Current.looseChunks;
             foreach (IntVec3 cell in own)
@@ -405,20 +431,21 @@ namespace Weathering.Render
                         int sides = Weatherable.ObjectSides(building);
                         if (!forced) amounts = driver.Memory.Settle(Places.Key(building.thingIDNumber, place), moment.epoch, moment.stamp, amounts, sides, BuildingState.Health(building), out sides);
                         if (sides == 0) amounts = new Amounts(0, 0, amounts.soot, 0);
-                        else amounts = WeatheringModel.Weathered(amounts, moment.weather, place);
-                        driver.Mark(building.thingIDNumber, amounts.Visible);
+                        else amounts = WeatheringModel.Edited(building, place, moment.facts, WeatheringModel.Weathered(amounts, moment.weather, place));
+                        driver.Mark(building.thingIDNumber, amounts.Most, AutoRule.Weighed(amounts));
                         if (!amounts.Visible) continue;
                         EmitOutline(building, amounts, driver);
                     }
                     catch (Exception e)
                     {
                         TakeBack();
-                        Log.ErrorOnce("[Weathering] Baking the weathering of " + building.def.defName + " failed. It is left out; the rest of the section is not affected: " + e,
+                        Log.ErrorOnce("[Weathering] Baking the weathering of " + building.def.defName + " failed" + In(e) + ". It is left out; the rest of the section is not affected: " + e,
                             0x575B0000 + building.def.shortHash);
                     }
                 }
             }
             lap = Meter.Lap(Meter.PartObjects, lap);
+            step = StepWalls;
             bool anyWalls = walls.Count > 0;
 
             Material bandMaterial = Tuning.Current.wallBands ? WallBands.Material : null;
@@ -448,6 +475,8 @@ namespace Weathering.Render
                 quads += sooted;
                 sootQuads += sooted;
                 bool shows = sooted > 0;
+                byte most = sooted > 0 ? sootMost : (byte)0;
+                byte due = 0;
                 Split(w);
                 byte ivied = 255;
                 bool anySide = false;
@@ -459,12 +488,16 @@ namespace Weathering.Render
                     Amounts amounts;
                     int sides;
                     Resolve(w, (Place)p, driver, moment, forced, out amounts, out sides);
+                    amounts = WeatheringModel.Edited(building, (Place)p, moment.facts, amounts);
                     if ((sides & 15) == 0 || !amounts.Visible)
                     {
                         ivied = 0;
                         continue;
                     }
                     shows = true;
+                    if (amounts.Most > most) most = amounts.Most;
+                    byte weighed = AutoRule.Weighed(amounts);
+                    if (weighed > due) due = weighed;
                     if (banded)
                     {
                         int open = sides & 15 & ~covered;
@@ -509,8 +542,9 @@ namespace Weathering.Render
                         IntVec3 across = building.Position + GenAdj.CardinalDirections[c] + GenAdj.CardinalDirections[(c + 1) & 3];
                         Amounts amounts;
                         int unused;
-                        Resolve(w, Weatherable.PlaceOf(map, across), driver, moment, forced, out amounts, out unused);
-                        bandBy[4 + c] = amounts;
+                        Place acrossAt = Weatherable.PlaceOf(map, across);
+                        Resolve(w, acrossAt, driver, moment, forced, out amounts, out unused);
+                        bandBy[4 + c] = WeatheringModel.Edited(building, acrossAt, moment.facts, amounts);
                     }
                     if (bandSides != 0 || corners != 0)
                     {
@@ -518,7 +552,17 @@ namespace Weathering.Render
                         int printed = WallBands.Print(bandMesh, building, bandSides, corners, bandBy);
                         quads += printed;
                         bandQuads += printed;
-                        if (printed > 0) shows = true;
+                        if (printed > 0)
+                        {
+                            shows = true;
+                            for (int c = 0; c < 4; c++)
+                            {
+                                if ((corners & (1 << c)) == 0) continue;
+                                if (bandBy[4 + c].Most > most) most = bandBy[4 + c].Most;
+                                byte weighed = AutoRule.Weighed(bandBy[4 + c]);
+                                if (weighed > due) due = weighed;
+                            }
+                        }
                     }
                 }
                 if (Tuning.Current.ivy)
@@ -530,7 +574,7 @@ namespace Weathering.Render
                         quads += StampPrinter.PrintCover(banded ? overMesh : stamps, building, ivied);
                     }
                 }
-                driver.Mark(building.thingIDNumber, shows);
+                driver.Mark(building.thingIDNumber, shows ? (most >= Channel.MinVisible ? most : Channel.MinVisible) : (byte)0, shows ? due : (byte)0);
             }
 
             for (int e = 0; e < slantEdgeCount && banded; e++)
@@ -543,17 +587,20 @@ namespace Weathering.Render
                 if (before.InBounds(map) && fog.IsFogged(before)) continue;
                 Amounts amounts;
                 int unused;
-                Resolve(edge.owner, Weatherable.PlaceOf(map, before), driver, moment, forced, out amounts, out unused);
+                Place beforeAt = Weatherable.PlaceOf(map, before);
+                Resolve(edge.owner, beforeAt, driver, moment, forced, out amounts, out unused);
+                amounts = WeatheringModel.Edited(walls[edge.owner], beforeAt, moment.facts, amounts);
                 if (bandMesh == null) bandMesh = GetSubMesh(bandMaterial);
                 int printed = WallBands.PrintSlant(bandMesh, edge, slantTop + OverlayMaterials.YOffset, amounts);
                 quads += printed;
                 bandQuads += printed;
                 slantQuads += printed;
                 Building owner = walls[edge.owner];
-                if (printed > 0 && own.Contains(owner.Position)) driver.Mark(owner.thingIDNumber, true);
+                if (printed > 0 && own.Contains(owner.Position)) driver.MarkMore(owner.thingIDNumber, amounts.Most, AutoRule.Weighed(amounts));
             }
 
             lap = Meter.Lap(Meter.PartWalls, lap);
+            step = StepFloors;
             bool stamping = floorMaterial != null;
             bool lendOwned = LendAll || Tuning.Current.floorOwned, lendOthers = LendAll || Tuning.Current.floorOthers;
             bool lendEvery = lendOwned && lendOthers;
@@ -585,15 +632,16 @@ namespace Weathering.Render
                 if (!bridge && !founded)
                 {
                     if (anyMarked) driver.MarkCell(cellIndex, false);
-                    if (!nearWall) continue;
+                    if (!nearWall && (fog.IsFogged(cell) || !WeatheringModel.EditedAt(map, cell))) continue;
                 }
                 Place at = Place.Sky;
-                Amounts self = default(Amounts);
+                Amounts bare = default(Amounts), self = default(Amounts);
                 bool shows = false;
                 if ((bridge || founded) && !fog.IsFogged(cell))
                 {
                     at = Weatherable.PlaceOf(map, cell);
-                    self = FloorRule.Amount(WeatheringModel.Weathered(WeatheringModel.AmountsForBridge(map, cell, at, moment.facts, moment.epochTick), moment.weather, at), 1);
+                    bare = FloorRule.Amount(WeatheringModel.Weathered(WeatheringModel.AmountsForBridge(map, cell, at, moment.facts, moment.epochTick), moment.weather, at), 1);
+                    self = WeatheringModel.EditedCell(map, cell, at, moment.facts, bare);
                     if (founded && self.Visible)
                     {
                         try
@@ -618,7 +666,7 @@ namespace Weathering.Render
                 }
                 if (bridge)
                 {
-                    Amounts show = self;
+                    Amounts show = bare;
                     if (nearWall)
                     {
                         Amounts from;
@@ -632,6 +680,7 @@ namespace Weathering.Render
                         if (near.dust > show.dust) show.dust = near.dust;
                         if (near.ivy > show.ivy) show.ivy = near.ivy;
                     }
+                    show = WeatheringModel.EditedCell(map, cell, at, moment.facts, show);
                     Amounts off = bridgeLaid != null ? show : self;
                     if (founded) driver.MarkCell(cellIndex, shows || off.Visible);
                     if (!show.Visible)
@@ -652,14 +701,21 @@ namespace Weathering.Render
                     driver.MarkCell(cellIndex, shows);
                     if (shows) shownGrid[cellIndex] = Most(self, false);
                 }
-                Amounts wall;
-                int sides;
                 Place floorAt = Weatherable.PlaceOf(map, cell);
-                Resolve(w, floorAt, driver, moment, forced, out wall, out sides);
-                if (!wall.Visible) continue;
-                int floorTick = floorLaid != null ? floorLaid(map, cell) : -1;
-                if (floorTick >= 0) wall = Since(w, floorAt, wall, floorTick, moment);
-                Amounts take = FloorRule.Amount(wall, distance);
+                Amounts take = default(Amounts);
+                if (nearWall)
+                {
+                    Amounts wall;
+                    int sides;
+                    Resolve(w, floorAt, driver, moment, forced, out wall, out sides);
+                    if (wall.Visible)
+                    {
+                        int floorTick = floorLaid != null ? floorLaid(map, cell) : -1;
+                        if (floorTick >= 0) wall = Since(w, floorAt, wall, floorTick, moment);
+                        take = FloorRule.Amount(wall, distance);
+                    }
+                }
+                take = WeatheringModel.EditedCell(map, cell, floorAt, moment.facts, take);
                 if (!take.Visible) continue;
                 bool seamed = seams && (take.moss >= Channel.MinVisible || take.ivy >= Channel.MinVisible) && Seamed(cell, terrain, take);
                 if (floorStamps == null) floorStamps = GetSubMesh(floorMaterial);
@@ -673,11 +729,14 @@ namespace Weathering.Render
             Meter.Lap(Meter.PartFloors, lap);
         }
 
+        private static byte sootMost;
+
         private static int WallSoot(LayerSubMesh stamps, Building wall, Map map, FogGrid fog, MapDrawLayer_WeatheringDriver driver, MapDrawLayer_WeatheringDriver.Moment moment, byte[] into)
         {
             if (into != null) into[0] = into[1] = into[2] = into[3] = 0;
+            sootMost = 0;
             bool burned = driver.Memory.NoteBurning(wall.thingIDNumber, moment.epoch, moment.stamp, BuildingState.Burning(wall));
-            if (!burned && sootSources.Count == 0 && !WeatheringModel.Forced.HasValue) return 0;
+            if (!burned && sootSources.Count == 0 && !WeatheringModel.Forced.HasValue && !WeatheringModel.Edited(wall)) return 0;
             int exposed = Weatherable.ExposedSides(wall);
             if (exposed == 0) return 0;
             int printed = 0;
@@ -689,6 +748,7 @@ namespace Weathering.Render
                 if (!front.InBounds(map) || fog.IsFogged(front)) continue;
                 byte soot = WeatheringModel.SootFor(wall, front, sootSources, moment.facts, moment.epochTick, burned, side + 1);
                 if (soot < Channel.MinVisible) continue;
+                if (soot > sootMost) sootMost = soot;
                 if (into != null)
                 {
                     into[side] = soot;
@@ -719,6 +779,7 @@ namespace Weathering.Render
                     Amounts amounts;
                     int sides;
                     Resolve(n, (Place)p, driver, moment, forced, out amounts, out sides);
+                    amounts = WeatheringModel.Edited(walls[n], (Place)p, moment.facts, amounts);
                     byte here = (sides & 15) != 0 && amounts.Visible ? amounts.ivy : (byte)0;
                     if (here < least) least = here;
                 }
@@ -1044,6 +1105,62 @@ namespace Weathering.Render
             return UvBake.Spans(uMin, uMax, 0f, 1f) && UvBake.Spans(vMin, vMax, 0f, 1f) ? texture : null;
         }
 
+        private static bool Shows(List<LayerSubMesh> captured, Material main, Material atlas, Texture2D source)
+        {
+            for (int m = 0; m < captured.Count; m++)
+            {
+                LayerSubMesh from = captured[m];
+                int count = from.verts.Count;
+                if (count < 4 || from.uvs.Count != count) continue;
+                if (from.material == main) return true;
+                if (atlas == null || from.material != atlas) continue;
+                for (int v = 0; v + 3 < count; v += 4)
+                {
+                    float uMin, uMax, vMin, vMax;
+                    UvRange(from, v, out uMin, out uMax, out vMin, out vMax);
+                    if (PrintFacts.PictureOn(atlas.mainTexture, uMin, uMax, vMin, vMax) == source) return true;
+                }
+            }
+            return false;
+        }
+
+        private static readonly Vector2[] printedTile = new Vector2[4];
+
+        private static bool PrintedPicture(List<LayerSubMesh> captured, out Material main, out Material atlas, out Texture2D source)
+        {
+            main = null;
+            atlas = null;
+            source = null;
+            for (int m = 0; m < captured.Count; m++)
+            {
+                LayerSubMesh from = captured[m];
+                int count = from.verts.Count;
+                if (count < 4 || from.uvs.Count != count || from.material == null) continue;
+                var texture = from.material.mainTexture as Texture2D;
+                if (texture == null) continue;
+                bool page = PrintFacts.IsPage(texture);
+                for (int v = 0; v + 3 < count; v += 4)
+                {
+                    float uMin, uMax, vMin, vMax;
+                    UvRange(from, v, out uMin, out uMax, out vMin, out vMax);
+                    Texture2D picture = PictureOf(texture, page, uMin, uMax, vMin, vMax);
+                    if (picture == null) continue;
+                    main = from.material;
+                    source = picture;
+                    if (page)
+                    {
+                        atlas = from.material;
+                        printedTile[0] = new Vector2(uMin, vMin);
+                        printedTile[1] = new Vector2(uMin, vMax);
+                        printedTile[2] = new Vector2(uMax, vMax);
+                        printedTile[3] = new Vector2(uMax, vMin);
+                    }
+                    return true;
+                }
+            }
+            return false;
+        }
+
         private static readonly Vector3[] moundCorner = new Vector3[4];
         private static readonly Vector2[] moundUv = new Vector2[4];
 
@@ -1277,6 +1394,7 @@ namespace Weathering.Render
                 Amounts amounts = WeatheringModel.AmountsForLoose(thing.def, kind == LooseFacts.Chunk.Stone ? MaterialKind.Stone : MaterialKind.RustingMetal,
                     map, cell, place, moment.facts, moment.epochTick, LooseFacts.PlacedOf(thing, moment.facts));
                 amounts = WeatheringModel.Weathered(amounts, moment.weather, place);
+                amounts = WeatheringModel.EditedCell(map, cell, place, moment.facts, amounts, thing.def);
                 amounts.soot = 0;
                 if (!amounts.Visible) return;
                 int before = objectQuads;
@@ -1286,7 +1404,7 @@ namespace Weathering.Render
             catch (Exception e)
             {
                 TakeBack();
-                Log.ErrorOnce("[Weathering] Baking the weathering of " + thing.def.defName + " failed. It is left out; the rest of the section is not affected: " + e,
+                Log.ErrorOnce("[Weathering] Baking the weathering of " + thing.def.defName + " failed" + In(e) + ". It is left out; the rest of the section is not affected: " + e,
                     0x575D0000 + thing.def.shortHash);
             }
         }
@@ -1309,6 +1427,21 @@ namespace Weathering.Render
             var source = main.mainTexture as Texture2D;
             if (source == null) return;
 
+            Material atlas = null;
+            Vector2[] atlasUvs = null;
+            if (!linked)
+            {
+                Color32 atlasColor;
+                Graphic.TryGetTextureAtlasReplacementInfo(main, building.def.category.ToAtlasGroup(), false, true, out atlas, out atlasUvs, out atlasColor);
+            }
+
+            List<LayerSubMesh> captured = driver.Capture.Capture(section, building);
+            if (!linked && PrintFacts.GraphicPrints(graphic) && !Shows(captured, main, atlas, source))
+            {
+                if (!PrintedPicture(captured, out main, out atlas, out source)) return;
+                atlasUvs = atlas != null ? printedTile : null;
+            }
+
             AtlasLayout layout = linked ? AtlasLayout.Link4x4 : AtlasLayout.Single;
             Vector2 drawSize = graphic.drawSize;
             float pixelsPerCell = linked
@@ -1321,15 +1454,6 @@ namespace Weathering.Render
                 return;
             }
 
-            Material atlas = null;
-            Vector2[] atlasUvs = null;
-            if (!linked)
-            {
-                Color32 atlasColor;
-                Graphic.TryGetTextureAtlasReplacementInfo(main, building.def.category.ToAtlasGroup(), false, true, out atlas, out atlasUvs, out atlasColor);
-            }
-
-            List<LayerSubMesh> captured = driver.Capture.Capture(section, building);
             var moving = linked ? null : building as ThingWithComps;
             if (moving != null && PrintFacts.HasOutsideComp(moving))
             {
@@ -1412,7 +1536,7 @@ namespace Weathering.Render
             if (parts == null) return;
             followed.Clear();
             followed.Add(new Followed { texture = source, uMin = 0f, uMax = 1f, vMin = 0f, vMax = 1f, entry = entry });
-            Texture page = atlas != null && atlas != main ? atlas.mainTexture : null;
+            Texture page = atlas != null ? atlas.mainTexture : null;
             if (page != null && page != source && atlasUvs != null && atlasUvs.Length == 4)
             {
                 var tile = new Followed { texture = page, uMin = float.MaxValue, uMax = float.MinValue, vMin = float.MaxValue, vMax = float.MinValue, entry = entry };

@@ -71,7 +71,24 @@ namespace Weathering.Sources
             {
                 MapGeneratorDef made = map.generatorDef;
                 underground = made != null && made.isUnderground;
-                tile = map.TileInfo;
+                bool pocket = map.IsPocketMap;
+                if (pocket)
+                {
+                    PocketClimate pocketClimate;
+                    if (ReadPocket(made, map.Biome, out pocketClimate))
+                    {
+                        airless = pocketClimate.airless;
+                        wetness = pocketClimate.wetness;
+                        warmth = pocketClimate.warmth;
+                        yearWarmth = pocketClimate.yearWarmth;
+                        dryness = pocketClimate.dryness;
+                        heat = pocketClimate.heat;
+                        winter = pocketClimate.winter;
+                        chill = pocketClimate.chill;
+                        season = pocketClimate.season;
+                    }
+                }
+                tile = pocket ? null : map.TileInfo;
                 if (tile != null)
                 {
                     BiomeDef biome = map.Biome;
@@ -116,6 +133,31 @@ namespace Weathering.Sources
                 Log.ErrorOnce("[Weathering] Reading what the scenario says of the starting weathering failed: " + e, 0x57580088);
             }
             return facts;
+        }
+
+        internal struct PocketClimate
+        {
+            public bool airless;
+            public float temperature, wetness, warmth, yearWarmth, dryness, heat, winter, chill, season;
+        }
+
+        internal static bool ReadPocket(MapGeneratorDef made, BiomeDef biome, out PocketClimate climate)
+        {
+            climate = default(PocketClimate);
+            if (biome != null && biome.inVacuum)
+            {
+                climate.airless = true;
+                return true;
+            }
+            PocketMapProperties pocket = made != null ? made.pocketMapProperties : null;
+            if (pocket == null || float.IsNaN(pocket.temperature)) return false;
+            float t = pocket.temperature;
+            climate.temperature = t;
+            Climate.Pocket(t, out climate.wetness, out climate.warmth, out climate.dryness, out climate.heat, out climate.winter);
+            climate.yearWarmth = Climate.Warmth(t);
+            climate.chill = Climate.Chill(t);
+            climate.season = t;
+            return true;
         }
 
         private static float[] Months(Map map, float average)

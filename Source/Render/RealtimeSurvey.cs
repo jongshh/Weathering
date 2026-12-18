@@ -11,6 +11,18 @@ namespace Weathering.Render
 {
     internal sealed class RealtimeSurvey
     {
+        private static byte Most(Amounts a, Amounts b)
+        {
+            byte x = a.Most, y = b.Most;
+            return x > y ? x : y;
+        }
+
+        private static byte Weighed(Amounts a, Amounts b)
+        {
+            byte x = AutoRule.Weighed(a), y = AutoRule.Weighed(b);
+            return x > y ? x : y;
+        }
+
         private const int SearchEvery = 90;
         private const int SearchSlice = 1500;
         private const int WeighEvery = 300;
@@ -386,7 +398,7 @@ namespace Weathering.Render
                         long start = Meter.Now();
                         if (began == 0L) began = start;
                         Shown entry = Weigh(map, thing, slot.door, driver, moment, forced);
-                        driver.Mark(slot.id, entry.amounts.Visible || entry.other.Visible);
+                        driver.Mark(slot.id, Most(entry.amounts, entry.other), Weighed(entry.amounts, entry.other));
                         entry.moment = key;
                         entry.frame = frame;
                         bool same = Same(entry.amounts, slot.shown.amounts) && Same(entry.other, slot.shown.other) && entry.sides == slot.shown.sides
@@ -580,7 +592,7 @@ namespace Weathering.Render
                             long weighStart = Meter.Now();
                             if (weighBegan == 0L) weighBegan = weighStart;
                             Shown entry = Weigh(map, thing, door, driver, moment, forced);
-                            driver.Mark(id, entry.amounts.Visible || entry.other.Visible);
+                            driver.Mark(id, Most(entry.amounts, entry.other), Weighed(entry.amounts, entry.other));
                             entry.moment = key;
                             entry.frame = have ? frame : frame - (int)((uint)id % WeighEvery);
                             slot.shown = entry;
@@ -897,7 +909,7 @@ namespace Weathering.Render
             int kept = sides;
             if (!forced) amounts = driver.Memory.Settle(Places.Key(thing.thingIDNumber, place), moment.epoch, moment.stamp, amounts, sides, health, out kept);
             if (kept == 0) amounts = default(Amounts);
-            else amounts = WeatheringModel.Weathered(amounts, moment.weather, place);
+            else amounts = WeatheringModel.Edited(thing, place, moment.facts, WeatheringModel.Weathered(amounts, moment.weather, place));
             amounts.soot = soot;
             return amounts;
         }
