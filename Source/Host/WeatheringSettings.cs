@@ -54,8 +54,10 @@ namespace Weathering.Host
         internal const int AutoRestoreDefault = AutoRestore.Zone;
         public int autoRestore = AutoRestoreDefault;
         public float autoThreshold = AutoRule.Default;
+        public bool autoMarks = true;
         public bool effectBench, effectDoor, effectBeauty, effectClean;
         public float effectBenchStrength = 1f, effectDoorStrength = 1f, effectBeautyStrength = 1f, effectCleanStrength = 1f;
+        public bool effectIvyBeauty = true;
         public bool rimTalkContext = true;
         public float settlementDaysMin = 30f;
         public float settlementDaysMax = 120f;
@@ -136,6 +138,7 @@ namespace Weathering.Host
             Scribe_Values.Look(ref restoreGizmo, "restoreGizmo", true);
             Scribe_Values.Look(ref autoRestore, "autoRestore", AutoRestoreDefault);
             Scribe_Values.Look(ref autoThreshold, "autoThreshold", AutoRule.Default);
+            Scribe_Values.Look(ref autoMarks, "autoMarks", true);
             Scribe_Values.Look(ref effectBench, "effectBench", false);
             Scribe_Values.Look(ref effectDoor, "effectDoor", false);
             Scribe_Values.Look(ref effectBeauty, "effectBeauty", false);
@@ -143,6 +146,7 @@ namespace Weathering.Host
             Scribe_Values.Look(ref effectBenchStrength, "effectBenchStrength", 1f);
             Scribe_Values.Look(ref effectDoorStrength, "effectDoorStrength", 1f);
             Scribe_Values.Look(ref effectBeautyStrength, "effectBeautyStrength", 1f);
+            Scribe_Values.Look(ref effectIvyBeauty, "effectIvyBeauty", true);
             Scribe_Values.Look(ref effectCleanStrength, "effectCleanStrength", 1f);
             Scribe_Values.Look(ref rimTalkContext, "rimTalkContext", true);
             Scribe_Values.Look(ref settlementDaysMin, "settlementDaysMin", 30f);
@@ -212,6 +216,7 @@ namespace Weathering.Host
             restoreGizmo = fresh.restoreGizmo;
             autoRestore = fresh.autoRestore;
             autoThreshold = fresh.autoThreshold;
+            autoMarks = fresh.autoMarks;
             effectBench = fresh.effectBench;
             effectDoor = fresh.effectDoor;
             effectBeauty = fresh.effectBeauty;
@@ -219,6 +224,7 @@ namespace Weathering.Host
             effectBenchStrength = fresh.effectBenchStrength;
             effectDoorStrength = fresh.effectDoorStrength;
             effectBeautyStrength = fresh.effectBeautyStrength;
+            effectIvyBeauty = fresh.effectIvyBeauty;
             effectCleanStrength = fresh.effectCleanStrength;
             rimTalkContext = fresh.rimTalkContext;
             settlementDaysMin = fresh.settlementDaysMin;

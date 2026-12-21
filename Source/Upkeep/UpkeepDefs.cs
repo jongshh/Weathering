@@ -1,4 +1,5 @@
 using RimWorld;
+using UnityEngine;
 using Verse;
 
 namespace Weathering.Upkeep
@@ -63,5 +64,49 @@ namespace Weathering.Upkeep
     internal static class UpkeepSwitch
     {
         internal static bool Enabled = true;
+    }
+
+    internal static class AutoLook
+    {
+        internal static bool Shown = true;
+        private static Material thingOwn, cellOwn;
+        private static Texture thingPicture, cellPicture;
+        private static int applied = -1;
+
+        internal static void Prepare()
+        {
+            Make(UpkeepDefs.AutoDesignation, ref thingOwn, ref thingPicture);
+            Make(UpkeepDefs.AutoCellDesignation, ref cellOwn, ref cellPicture);
+            applied = -1;
+            Keep();
+        }
+
+        internal static bool Owns(DesignationDef def)
+        {
+            return def != null && def.iconMat != null && (def.iconMat == thingOwn || def.iconMat == cellOwn);
+        }
+
+        private static void Make(DesignationDef def, ref Material own, ref Texture picture)
+        {
+            if (own != null || def == null || def.iconMat == null) return;
+            picture = def.iconMat.mainTexture;
+            own = new Material(def.iconMat);
+            def.iconMat = own;
+        }
+
+        internal static void Keep()
+        {
+            if (thingOwn == null && cellOwn == null) return;
+            int wanted = Shown ? 1 : 0;
+            if (applied != wanted)
+            {
+                if (thingOwn != null) thingOwn.mainTexture = Shown ? thingPicture : BaseContent.ClearTex;
+                if (cellOwn != null) cellOwn.mainTexture = Shown ? cellPicture : BaseContent.ClearTex;
+                applied = wanted;
+            }
+            DesignationDef thing = UpkeepDefs.AutoDesignation, cell = UpkeepDefs.AutoCellDesignation;
+            if (thing != null && thing.designateCancelable != Shown) thing.designateCancelable = Shown;
+            if (cell != null && cell.designateCancelable != Shown) cell.designateCancelable = Shown;
+        }
     }
 }

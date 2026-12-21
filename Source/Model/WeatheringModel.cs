@@ -40,6 +40,21 @@ namespace Weathering.Model
 
         internal static Amounts AmountsFor(Building building, Place place, MapFacts facts, int epochTick, int notBefore = -1)
         {
+            return AmountsFor(building, place, facts, epochTick, notBefore, -1, false, default(PlacePast));
+        }
+
+        internal static Amounts AmountsFor(Building building, Place place, MapFacts facts, int epochTick, int notBefore, int sides)
+        {
+            return AmountsFor(building, place, facts, epochTick, notBefore, sides < 0 ? 0 : sides, true, default(PlacePast));
+        }
+
+        internal static Amounts AmountsFor(Building building, Place place, MapFacts facts, int epochTick, int notBefore, PlacePast past)
+        {
+            return AmountsFor(building, place, facts, epochTick, notBefore, -2, false, past);
+        }
+
+        private static Amounts AmountsFor(Building building, Place place, MapFacts facts, int epochTick, int notBefore, int sides, bool given, PlacePast past)
+        {
             Tuning tuning = Tuning.Current;
             if (!tuning.enabled) return default(Amounts);
 
@@ -59,7 +74,10 @@ namespace Weathering.Model
             }
             else
             {
-                amounts = AmountModel.Compute(InputFor(building, place, facts, epochTick, notBefore), tuning);
+                Moved moved;
+                AmountInput input = InputFor(building, place, facts, epochTick, notBefore, out moved);
+                if (sides == -2) amounts = AmountModel.Compute(input, tuning, Shifted(past, moved), AmountModel.SinceTick(input, epochTick), epochTick);
+                else amounts = Seen(building, place, given ? sides : -1, input, tuning, epochTick, moved);
             }
             Func<Building, Amounts, Amounts> adjust = Adjust;
             return adjust != null ? adjust(building, amounts) : amounts;
@@ -86,15 +104,19 @@ namespace Weathering.Model
             if (terrain == null || !terrain.bridge) terrain = map.terrainGrid.TerrainAt(cell);
             MaterialFactors made = terrain != null ? MaterialOf(terrain) : MaterialFactors.Plain;
             int from = laid >= 0 ? laid : facts.generationTick;
-            float age = Schedule.AgeDays(epochTick, from) + (from <= AgeOffsetSinceTick ? AgeOffsetTicks / (float)Schedule.TicksPerDay : 0f);
+            float offsetDays = from <= AgeOffsetSinceTick ? AgeOffsetTicks / (float)Schedule.TicksPerDay : 0f;
+            float age = Schedule.AgeDays(epochTick, from) + offsetDays;
             bool ancient = false;
             if (laid < 0)
             {
                 if (owner == Owner.Faction) age += facts.SettlementDays();
                 else if (owner == Owner.Ruin) ancient = true;
             }
+            float unedited = age;
+            Edit cellEdit = Edits.None ? null : Edits.OfCell(map, cell);
             age = CellAge(map, cell, age);
-            return AmountModel.Compute(new AmountInput
+            var moved = new Moved { offsetDays = offsetDays, editDays = age - unedited, editTick = cellEdit != null ? cellEdit.ageTick : int.MinValue };
+            var input = new AmountInput
             {
                 ageDays = age,
                 ancient = ancient,
@@ -114,7 +136,8 @@ namespace Weathering.Model
                 grimeFactor = made.grime,
                 dustFactor = made.dust,
                 seed = FloorRule.CellSeed(cell.x, cell.z),
-            }, tuning);
+            };
+            return AmountModel.Compute(input, tuning, Shifted(PastAt(map, cell), moved), AmountModel.SinceTick(input, epochTick), epochTick);
         }
 
         internal static Amounts AmountsForLoose(ThingDef def, MaterialKind byRule, Map map, IntVec3 cell, Place place, MapFacts facts, int epochTick, int placed)
@@ -139,15 +162,19 @@ namespace Weathering.Model
             }
             bool withMap = placed < 0;
             int from = withMap ? facts.generationTick : placed;
-            float age = Schedule.AgeDays(epochTick, from) + (from <= AgeOffsetSinceTick ? AgeOffsetTicks / (float)Schedule.TicksPerDay : 0f);
+            float offsetDays = from <= AgeOffsetSinceTick ? AgeOffsetTicks / (float)Schedule.TicksPerDay : 0f;
+            float age = Schedule.AgeDays(epochTick, from) + offsetDays;
             bool ancient = false;
             if (withMap)
             {
-                if (owner == Owner.Faction) age += facts.SettlementDays();
-                else if (owner == Owner.Ruin) ancient = true;
+                if (AgeRule.LooseAged(owner)) ancient = true;
+                else age += facts.SettlementDays();
             }
+            float unedited = age;
+            Edit cellEdit = Edits.None ? null : Edits.OfCell(map, cell);
             age = CellAge(map, cell, age);
-            Amounts answer = AmountModel.Compute(new AmountInput
+            var moved = new Moved { offsetDays = offsetDays, editDays = age - unedited, editTick = cellEdit != null ? cellEdit.ageTick : int.MinValue };
+            var input = new AmountInput
             {
                 ageDays = age,
                 ancient = ancient,
@@ -168,7 +195,8 @@ namespace Weathering.Model
                 grimeFactor = made.grime,
                 dustFactor = made.dust,
                 seed = FloorRule.CellSeed(cell.x, cell.z),
-            }, tuning);
+            };
+            Amounts answer = AmountModel.Compute(input, tuning, Shifted(PastAt(map, cell), moved), AmountModel.SinceTick(input, epochTick), epochTick);
             answer.soot = 0;
             return answer;
         }
@@ -441,7 +469,99 @@ namespace Weathering.Model
             chill = ChillOverride ?? (WarmthOverride.HasValue || facts == null ? 0f : facts.chill);
         }
 
+        private struct Moved
+        {
+            public float offsetDays, editDays;
+            public int editTick;
+        }
+
+        private static PlacePast Shifted(PlacePast past, Moved moved)
+        {
+            if (past.count == 0 || (moved.offsetDays == 0f && moved.editDays == 0f)) return past;
+            return past.Shifted((long)Math.Round(moved.offsetDays * (double)Schedule.TicksPerDay), AgeOffsetSinceTick,
+                (long)Math.Round(moved.editDays * (double)Schedule.TicksPerDay), moved.editTick);
+        }
+
+        internal static PlacePast PastAt(Map map, IntVec3 cell)
+        {
+            Func<Map, IntVec3, PlacePast> pastAt = MapFacts.PastAt;
+            if (pastAt == null || map == null || !cell.InBounds(map) || !UnityData.IsInMainThread) return default(PlacePast);
+            return pastAt(map, cell);
+        }
+
+        private static readonly IntVec3[] seenCells = new IntVec3[16];
+        private static readonly PlacePast[] seenPasts = new PlacePast[16];
+
+        private static int SeenFrom(Building building, Place place, int sides, Map map)
+        {
+            IntVec3 at = building.Position;
+            Weatherable.Kind kind = Weatherable.KindOf(building.def);
+            if (kind == Weatherable.Kind.Wall)
+            {
+                if (sides < 0)
+                {
+                    int sky, porch, soil, indoor;
+                    Weatherable.SidesByPlace(building, Weatherable.ExposedSides(building), out sky, out porch, out soil, out indoor);
+                    sides = place == Place.Sky ? sky : place == Place.Porch ? porch : place == Place.IndoorSoil ? soil : indoor;
+                }
+                int n = 0;
+                for (int i = 0; i < 4; i++)
+                    if ((sides & (1 << i)) != 0) seenCells[n++] = at + GenAdj.CardinalDirections[i];
+                if (n > 0) return n;
+            }
+            else if (kind == Weatherable.Kind.Door)
+            {
+                IntVec3 step = building.Rotation.IsVertical ? new IntVec3(0, 0, 1) : new IntVec3(1, 0, 0);
+                int n = 0;
+                foreach (IntVec3 cell in building.OccupiedRect())
+                {
+                    if (!cell.InBounds(map) || n > seenCells.Length - 3) continue;
+                    if (!map.roofGrid.Roofed(cell))
+                    {
+                        if (place == Place.Sky) seenCells[n++] = cell;
+                        continue;
+                    }
+                    if (Weatherable.PlaceOf(map, cell + step) == place) seenCells[n++] = cell + step;
+                    if (Weatherable.PlaceOf(map, cell - step) == place) seenCells[n++] = cell - step;
+                }
+                if (n > 0) return n;
+            }
+            seenCells[0] = at;
+            return 1;
+        }
+
+        private static Amounts Seen(Building building, Place place, int sides, AmountInput input, Tuning tuning, int epochTick, Moved moved)
+        {
+            Map map = building.Map;
+            if (MapFacts.PastAt == null || map == null || !UnityData.IsInMainThread) return AmountModel.Compute(input, tuning);
+            int cells = SeenFrom(building, place, sides, map);
+            int since = AmountModel.SinceTick(input, epochTick);
+            int pasts = 0;
+            bool plain = false;
+            for (int i = 0; i < cells; i++)
+            {
+                PlacePast past = Shifted(PastAt(map, seenCells[i]), moved);
+                if (AmountModel.FirstChange(past, since) < 0)
+                {
+                    plain = true;
+                    continue;
+                }
+                bool known = false;
+                for (int k = 0; k < pasts && !known; k++) known = seenPasts[k].Same(past);
+                if (!known) seenPasts[pasts++] = past;
+            }
+            Amounts amounts = plain || pasts == 0 ? AmountModel.Compute(input, tuning) : default(Amounts);
+            for (int k = 0; k < pasts; k++) amounts = Amounts.Larger(amounts, AmountModel.Compute(input, tuning, seenPasts[k], since, epochTick));
+            return amounts;
+        }
+
         internal static AmountInput InputFor(Building building, Place place, MapFacts facts, int epochTick, int notBefore = -1)
+        {
+            Moved moved;
+            return InputFor(building, place, facts, epochTick, notBefore, out moved);
+        }
+
+        private static AmountInput InputFor(Building building, Place place, MapFacts facts, int epochTick, int notBefore, out Moved moved)
         {
             int spawned = facts.SpawnTick(building);
             Owner owner = Weatherable.OwnerOf(building);
@@ -456,12 +576,20 @@ namespace Weathering.Model
             }
             Edit edit = Edits.None ? null : Edits.OfThing(building.Map, building.thingIDNumber);
             bool aged = edit != null && edit.AgeTouched;
-            if (aged) age = EditRule.AgeDays(age, edit);
+            moved = new Moved { offsetDays = added };
+            if (aged)
+            {
+                float was = age;
+                age = EditRule.AgeDays(age, edit);
+                moved.editDays = age - was;
+                moved.editTick = edit.ageTick;
+            }
             if (notBefore >= 0 && (ancient || start > 0f || spawned < notBefore))
             {
                 ancient = false;
                 start = 0f;
                 age = Schedule.AgeDays(epochTick, notBefore);
+                moved = default(Moved);
             }
             MaterialFactors made = MaterialOf(building);
             int landed = MapFacts.GrowthTick(building);

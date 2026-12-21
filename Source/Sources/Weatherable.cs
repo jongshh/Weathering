@@ -133,6 +133,20 @@ namespace Weathering.Sources
         {
             bool? forced = ShutInOverride;
             if (forced.HasValue) return forced.Value;
+            return RoomShutIn(map, cell);
+        }
+
+        internal static byte StateOf(Map map, IntVec3 cell)
+        {
+            if (map == null || !cell.InBounds(map)) return (byte)Place.Sky;
+            if ((map.linkGrid.LinkFlagsAt(cell) & (LinkFlags.Wall | LinkFlags.Rock)) != 0) return CellStates.Covered;
+            if (!map.roofGrid.Roofed(cell)) return (byte)Place.Sky;
+            if (!RoomShutIn(map, cell)) return (byte)Place.Porch;
+            return (byte)(IsSoil(map.terrainGrid.TerrainAt(cell)) ? Place.IndoorSoil : Place.Indoor);
+        }
+
+        private static bool RoomShutIn(Map map, IntVec3 cell)
+        {
             if (roomsFailed) return true;
             try
             {

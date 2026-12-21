@@ -180,6 +180,8 @@ namespace Weathering.Sources
 
         internal static Func<Map, int> GeneratedUpTo;
 
+        internal static Func<Map, IntVec3, PlacePast> PastAt;
+
         internal static Func<Map, IntVec3, int> BridgeLaidTick;
 
         internal static Func<Map, IntVec3, int> FloorLaidTick;

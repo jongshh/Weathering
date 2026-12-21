@@ -23,7 +23,8 @@ namespace Weathering.Core
         internal const int Pump = 6;
         internal const int Auto = 7;
         internal const int Use = 8;
-        internal const int Count = 9;
+        internal const int Past = 9;
+        internal const int Count = 10;
 
         internal const int PartScan = 0, PartSoot = 1, PartObjects = 2, PartWalls = 3, PartFloors = 4, PartFinalize = 5;
         internal const int PartRetire = 6, PartPage = 7, PartSettle = 8, PartUpload = 9, PartRead = 10, PartApply = 11, PartCount = 12;

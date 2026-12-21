@@ -18,6 +18,9 @@ namespace Weathering.Upkeep
         private readonly CleanLedger bridges = new CleanLedger();
         private readonly FloorAges floors = new FloorAges();
         private byte[] savedFloors;
+        private readonly PlacePasts pasts = new PlacePasts();
+        private byte[] savedPasts;
+        private int pastCursor, pastEvents, pastLookFrom, pastLookedTick = int.MinValue;
         private int autoCellCursor;
         private int generatedUpTo = -1;
         private RestoreZone zone;
@@ -81,6 +84,82 @@ namespace Weathering.Upkeep
             if (foundation != null && foundation.bridge && (leftOut == null || !leftOut(foundation))) return true;
             TerrainDef top = map.terrainGrid.TerrainAt(cell);
             return LaidFloor(top) && (leftOut == null || !leftOut(top));
+        }
+
+        internal static PlacePast PastAt(Map map, IntVec3 cell)
+        {
+            MapComponent_WeatheringUpkeep component = For(map);
+            if (component == null) return default(PlacePast);
+            int index = map.cellIndices.CellToIndex(cell);
+            if (component.pasts.Unsettled)
+            {
+                component.pasts.Size(map.cellIndices.NumGridCells);
+                component.pasts.Look(index, Weatherable.StateOf(map, cell), Find.TickManager.TicksGame);
+            }
+            return component.pasts.Count > 0 ? component.pasts.Of(index) : default(PlacePast);
+        }
+
+        private void PlacesMayChange()
+        {
+            pastEvents++;
+            pasts.Unsettled = true;
+        }
+
+        internal void LookAtPlaces()
+        {
+            int size = map.cellIndices.NumGridCells;
+            if (size <= 0) return;
+            pasts.Size(size);
+            int now = Find.TickManager.TicksGame;
+            if (!pasts.Unsettled)
+            {
+                if (pastLookedTick != int.MinValue && now - pastLookedTick < PastRule.LookEveryTicks && now >= pastLookedTick) return;
+                pasts.Unsettled = true;
+            }
+            if (pastCursor <= 0 || pastCursor >= size)
+            {
+                pastCursor = 0;
+                pastLookFrom = pastEvents;
+            }
+            Meter.Begin(Meter.Past);
+            try
+            {
+                CellIndices indices = map.cellIndices;
+                long began = Meter.Now();
+                while (pastCursor < size)
+                {
+                    pasts.Look(pastCursor, Weatherable.StateOf(map, indices.IndexToCell(pastCursor)), now);
+                    pastCursor++;
+                    if ((pastCursor & 63) == 0 && Meter.Ms(Meter.Now() - began) >= PastRule.LookBudgetMs) break;
+                }
+            }
+            finally
+            {
+                Meter.End(Meter.Past);
+            }
+            if (pastCursor < size) return;
+            pastCursor = 0;
+            pastLookedTick = now;
+            LooksDone++;
+            if (pastEvents == pastLookFrom) pasts.Unsettled = false;
+        }
+
+        internal static int LooksDone;
+
+        internal bool PlacesUnsettled
+        {
+            get { return pasts.Unsettled; }
+        }
+
+        internal int PastCount
+        {
+            get { return pasts.Count; }
+        }
+
+        internal void PutPast(IntVec3 cell, PlacePast past)
+        {
+            if (!cell.InBounds(map)) return;
+            pasts.Put(map.cellIndices.CellToIndex(cell), past);
         }
 
         internal static int FloorLaidTick(Map map, IntVec3 cell)
@@ -255,6 +334,7 @@ namespace Weathering.Upkeep
 
         private void OnTerrainChanged(IntVec3 cell)
         {
+            PlacesMayChange();
             try
             {
                 if (map == null || !cell.InBounds(map)) return;
@@ -328,12 +408,19 @@ namespace Weathering.Upkeep
             map.events.BuildingDespawned += OnDespawned;
             map.events.BuildingSpawned += OnSpawned;
             map.events.TerrainChanged += OnTerrainChanged;
+            map.events.RoofChanged += OnRoofChanged;
             listening = true;
+        }
+
+        private void OnRoofChanged(IntVec3 cell)
+        {
+            PlacesMayChange();
         }
 
         private void OnDespawned(Building building)
         {
             autoOrders.Remove(building);
+            PlacesMayChange();
             if (building == null || !building.BeingTransportedOnGravship) return;
             Despawns++;
             try
@@ -364,6 +451,7 @@ namespace Weathering.Upkeep
 
         private void OnSpawned(Building building)
         {
+            PlacesMayChange();
             if (building == null || !GravshipPlacementUtility.placingGravship) return;
             Spawns++;
             PlaceZone(building);
@@ -698,6 +786,16 @@ namespace Weathering.Upkeep
             }
             try
             {
+                LookAtPlaces();
+            }
+            catch (Exception e)
+            {
+                pasts.Unsettled = false;
+                pastLookedTick = Find.TickManager.TicksGame;
+                Log.ErrorOnce("[Weathering] Looking at what the cells of a map are failed. A change of place may show at once: " + e, 0x57580910);
+            }
+            try
+            {
                 LookAtUse(Find.TickManager.TicksGame);
             }
             catch (Exception e)
@@ -707,6 +805,14 @@ namespace Weathering.Upkeep
             if (map != Find.CurrentMap) return;
             if (zone != null) zone.Update();
             RestoreGizmo.Keep();
+            try
+            {
+                AutoLook.Keep();
+            }
+            catch (Exception e)
+            {
+                Log.ErrorOnce("[Weathering] Setting how the automatic orders look failed. They keep the look they have: " + e, 0x57580912);
+            }
             Action<Map> each = EachFrame;
             if (each == null) return;
             try
@@ -759,6 +865,7 @@ namespace Weathering.Upkeep
                 map.events.BuildingDespawned -= OnDespawned;
                 map.events.BuildingSpawned -= OnSpawned;
                 map.events.TerrainChanged -= OnTerrainChanged;
+                map.events.RoofChanged -= OnRoofChanged;
             }
             listening = false;
         }
@@ -821,6 +928,7 @@ namespace Weathering.Upkeep
                     TerrainGrid terrains = map.terrainGrid;
                     savedFloors = floors.ToBytes(i => LaidFloor(terrains.TerrainAt(i)));
                 }
+                savedPasts = pasts.ToBytes();
                 savedChunks = null;
                 savedStripped = null;
                 if (Tuning.Current.looseChunks)
@@ -858,6 +966,14 @@ namespace Weathering.Upkeep
                     Log.ErrorOnce("[Weathering] The ages of the floors in this save do not fit the map. They count from when the map was made.", 0x57580708);
                 savedFloors = null;
             }
+            if (Scribe.mode != LoadSaveMode.Saving || savedPasts != null) DataExposeUtility.LookByteArray(ref savedPasts, "placePast");
+            if (Scribe.mode == LoadSaveMode.LoadingVars)
+            {
+                if (!pasts.FromBytes(savedPasts, map.cellIndices.NumGridCells))
+                    Log.ErrorOnce("[Weathering] The changes of place in this save do not fit the map. The cells count as they are now.", 0x57580911);
+                savedPasts = null;
+            }
+            if (Scribe.mode == LoadSaveMode.Saving) savedPasts = null;
             if (Scribe.mode != LoadSaveMode.Saving || savedChunks != null) Scribe_Collections.Look(ref savedChunks, "chunkPlaced", LookMode.Value, LookMode.Value);
             if (Scribe.mode != LoadSaveMode.Saving || savedStripped != null) Scribe_Collections.Look(ref savedStripped, "corpseStripped", LookMode.Value, LookMode.Value);
             if (Scribe.mode == LoadSaveMode.LoadingVars || (Scribe.mode == LoadSaveMode.Saving && zone != null)) Zone.ExposeData();

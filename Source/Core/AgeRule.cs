@@ -9,6 +9,11 @@ namespace Weathering.Core
             return generatedUpTo < 0 || id <= generatedUpTo;
         }
 
+        internal static bool LooseAged(Owner owner)
+        {
+            return owner != Owner.Faction;
+        }
+
         internal static bool FreshStart(bool option, bool ownedAtStart, bool withMap, bool shipped, int generationTick, int window)
         {
             return option && ownedAtStart && withMap && (shipped || generationTick <= window);

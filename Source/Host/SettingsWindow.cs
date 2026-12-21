@@ -28,10 +28,17 @@ namespace Weathering.Host
         private static float diskCountedAt = -100f;
         private static readonly float[] heights = new float[Groups];
         private static int sliders;
+        private static int lines;
+        private const float ChildIndent = 24f;
 
         internal static int SliderCount
         {
             get { return sliders; }
+        }
+
+        internal static int LineCount
+        {
+            get { return lines; }
         }
 
         internal static float ScrollY
@@ -77,6 +84,7 @@ namespace Weathering.Host
             int shown = tab;
             var view = new Rect(0f, 0f, body.width - 18f, ViewHeight);
             sliders = 0;
+            lines = 0;
             Widgets.BeginScrollView(body, ref scrolls[shown], view, true);
             var list = new Listing_Standard { maxOneColumn = true };
             list.Begin(new Rect(0f, 0f, Mathf.Min(view.width, Widest), 100000f));
@@ -117,8 +125,8 @@ namespace Weathering.Host
             End(list, box, 1);
 
             box = Begin(list, 10, "WX_SectionLook");
-            s.dustStyle = Choice(box, "WX_DustStyle", s.dustStyle, DustStyleKeys);
-            s.markStyle = Choice(box, "WX_MarkStyle", s.markStyle, MarkStyleKeys);
+            if (s.dust) s.dustStyle = Choice(box, "WX_DustStyle", s.dustStyle, DustStyleKeys);
+            if (s.stain || s.rust || s.soot) s.markStyle = Choice(box, "WX_MarkStyle", s.markStyle, MarkStyleKeys);
             Check(box, "WX_FloorOwned", ref s.floorOwned);
             Check(box, "WX_FloorOthers", ref s.floorOthers);
             s.hideFarZoom = Slider(box, "WX_HideFar", s.hideFarZoom, WeatheringSettings.HideFarLeast, WeatheringSettings.HideFarNever, 3f,
@@ -133,8 +141,8 @@ namespace Weathering.Host
         {
             Listing_Standard box = Begin(list, 11, "WX_SectionPlaces");
             Places(box, s);
-            s.outdoorSpeed = Slider(box, "WX_OutdoorSpeed", s.outdoorSpeed, 0f, Tuning.SpeedMost, 0.05f, Percent(s.outdoorSpeed));
-            s.indoorSpeed = Slider(box, "WX_IndoorSpeed", s.indoorSpeed, 0f, Tuning.SpeedMost, 0.05f, Percent(s.indoorSpeed));
+            if (s.placeOutdoor) s.outdoorSpeed = Slider(box, "WX_OutdoorSpeed", s.outdoorSpeed, 0f, Tuning.SpeedMost, 0.05f, Percent(s.outdoorSpeed), 1);
+            if (s.placeIndoor) s.indoorSpeed = Slider(box, "WX_IndoorSpeed", s.indoorSpeed, 0f, Tuning.SpeedMost, 0.05f, Percent(s.indoorSpeed), 1);
             Check(box, "WX_FreshStart", ref s.freshStart);
             End(list, box, 11);
 
@@ -168,10 +176,17 @@ namespace Weathering.Host
         {
             Listing_Standard box = Begin(list, 4, "WX_SectionOrders");
             Check(box, "WX_RestoreOrder", ref s.restoreOrder);
-            Check(box, "WX_RestoreGizmo", ref s.restoreGizmo);
-            s.autoRestore = Choice(box, "WX_AutoRestore", s.autoRestore, AutoKeys);
-            s.autoThreshold = Slider(box, "WX_AutoThreshold", Mathf.Clamp(s.autoThreshold, AutoRule.Least, AutoRule.Most), AutoRule.Least, AutoRule.Most, 0.05f,
-                s.autoThreshold < 0.025f ? "WX_AutoThresholdVisible".Translate().ToString() : Percent(s.autoThreshold));
+            if (s.restoreOrder)
+            {
+                Check(box, "WX_RestoreGizmo", ref s.restoreGizmo, 1);
+                s.autoRestore = Choice(box, "WX_AutoRestore", s.autoRestore, AutoKeys, 1);
+                if (s.autoRestore != global::Weathering.Upkeep.AutoRestore.Off)
+                {
+                    s.autoThreshold = Slider(box, "WX_AutoThreshold", Mathf.Clamp(s.autoThreshold, AutoRule.Least, AutoRule.Most), AutoRule.Least, AutoRule.Most, 0.05f,
+                        s.autoThreshold < 0.025f ? "WX_AutoThresholdVisible".Translate().ToString() : Percent(s.autoThreshold), 2);
+                    Check(box, "WX_AutoMarks", ref s.autoMarks, 2);
+                }
+            }
             End(list, box, 4);
         }
 
@@ -181,11 +196,15 @@ namespace Weathering.Host
             box.Label("WX_EffectsNote".Translate(), -1f, (string)null);
             box.Gap(4f);
             Check(box, "WX_EffectBench", ref s.effectBench);
-            s.effectBenchStrength = Slider(box, "WX_EffectStrength", s.effectBenchStrength, 0f, 2f, 0.1f, Percent(s.effectBenchStrength));
+            if (s.effectBench) s.effectBenchStrength = Slider(box, "WX_EffectStrength", s.effectBenchStrength, 0f, 2f, 0.1f, Percent(s.effectBenchStrength), 1);
             Check(box, "WX_EffectBeauty", ref s.effectBeauty);
-            s.effectBeautyStrength = Slider(box, "WX_EffectStrength", s.effectBeautyStrength, 0f, 2f, 0.1f, Percent(s.effectBeautyStrength));
+            if (s.effectBeauty)
+            {
+                s.effectBeautyStrength = Slider(box, "WX_EffectStrength", s.effectBeautyStrength, 0f, 2f, 0.1f, Percent(s.effectBeautyStrength), 1);
+                Check(box, "WX_EffectIvyBeauty", ref s.effectIvyBeauty, 1);
+            }
             Check(box, "WX_EffectClean", ref s.effectClean);
-            s.effectCleanStrength = Slider(box, "WX_EffectStrength", s.effectCleanStrength, 0f, 2f, 0.1f, Percent(s.effectCleanStrength));
+            if (s.effectClean) s.effectCleanStrength = Slider(box, "WX_EffectStrength", s.effectCleanStrength, 0f, 2f, 0.1f, Percent(s.effectCleanStrength), 1);
             End(list, box, 5);
 
             box = Begin(list, 6, "WX_SectionEffectDoor");
@@ -194,7 +213,7 @@ namespace Weathering.Host
             GUI.color = Color.white;
             box.Gap(4f);
             Check(box, "WX_EffectDoor", ref s.effectDoor);
-            s.effectDoorStrength = Slider(box, "WX_EffectStrength", s.effectDoorStrength, 0f, 2f, 0.1f, Percent(s.effectDoorStrength));
+            if (s.effectDoor) s.effectDoorStrength = Slider(box, "WX_EffectStrength", s.effectDoorStrength, 0f, 2f, 0.1f, Percent(s.effectDoorStrength), 1);
             End(list, box, 6);
 
             box = Begin(list, 15, "WX_SectionExperimentalPlay");
@@ -344,12 +363,14 @@ namespace Weathering.Host
             return Mathf.RoundToInt(value * 100f) + "%";
         }
 
-        private static void Check(Listing_Standard list, string key, ref bool value)
+        private static void Check(Listing_Standard list, string key, ref bool value, int depth = 0)
         {
+            lines++;
             Rect row = list.GetRect(RowHeight);
             Widgets.DrawHighlightIfMouseover(row);
             TooltipHandler.TipRegion(row, (key + "Tip").Translate());
-            Widgets.CheckboxLabeled(new Rect(row.x, row.y, LabelWidth - 40f, row.height), key.Translate(), ref value, false, null, null, false, false);
+            float x = depth * ChildIndent;
+            Widgets.CheckboxLabeled(new Rect(row.x + x, row.y, LabelWidth - 40f - x, row.height), key.Translate(), ref value, false, null, null, false, false);
         }
 
         private static string cacheBuffer;
@@ -380,13 +401,15 @@ namespace Weathering.Host
             }
         }
 
-        private static float Slider(Listing_Standard list, string key, float value, float min, float max, float step, string shown)
+        private static float Slider(Listing_Standard list, string key, float value, float min, float max, float step, string shown, int depth = 0)
         {
+            lines++;
             Rect row = list.GetRect(RowHeight);
             Widgets.DrawHighlightIfMouseover(row);
             TooltipHandler.TipRegion(row, (key + "Tip").Translate());
             Text.Anchor = TextAnchor.MiddleLeft;
-            Widgets.Label(new Rect(row.x, row.y, LabelWidth, row.height), key.Translate());
+            float x = depth * ChildIndent;
+            Widgets.Label(new Rect(row.x + x, row.y, LabelWidth - x, row.height), key.Translate());
             Text.Anchor = TextAnchor.UpperLeft;
             return Bar(new Rect(row.x + LabelWidth, row.y, row.width - LabelWidth, row.height), value, min, max, step, shown);
         }
@@ -428,16 +451,18 @@ namespace Weathering.Host
         internal static string PressChoiceKey;
         internal static int PressChoiceValue;
 
-        private static int Choice(Listing_Standard list, string key, int value, string[] keys)
+        private static int Choice(Listing_Standard list, string key, int value, string[] keys, int depth = 0)
         {
             if (PressChoiceKey == key)
             {
                 PressChoiceKey = null;
                 if (PressChoiceValue >= 0 && PressChoiceValue < keys.Length) value = PressChoiceValue;
             }
+            lines++;
             Rect row = list.GetRect(RowHeight);
             Widgets.DrawHighlightIfMouseover(row);
-            var name = new Rect(row.x, row.y, LabelWidth, row.height);
+            float x = depth * ChildIndent;
+            var name = new Rect(row.x + x, row.y, LabelWidth - x, row.height);
             TooltipHandler.TipRegion(name, (key + "Tip").Translate());
             Text.Anchor = TextAnchor.MiddleLeft;
             Widgets.Label(name, key.Translate());

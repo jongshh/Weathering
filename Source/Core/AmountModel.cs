@@ -1,3 +1,5 @@
+using System;
+
 namespace Weathering.Core
 {
     internal struct AmountInput
@@ -104,12 +106,20 @@ namespace Weathering.Core
 
             float cap = Clamp01(tuning.cap);
             if (cap <= 0f) return default(Amounts);
+            Bases bases = BasesOf(input, tuning, cap);
+            return Finish(input, tuning, bases);
+        }
+
+        internal struct Bases
+        {
+            public float moss, grime, rust, dust;
+        }
+
+        private static Bases BasesOf(AmountInput input, Tuning tuning, float cap)
+        {
             float vary = 1f - Variation + 2f * Variation * Hash.Unit(input.seed, 900);
             float stainCeiling = StainCeiling(input.owner, input.place), growthCeiling = GrowthCeiling(input.owner, input.place);
             float scale = cap * vary;
-
-            float wet = Clamp01(input.wetness);
-            float intact = input.burning ? 0f : 1f;
 
             AmountInput growing = input;
             if (input.shipped)
@@ -148,6 +158,20 @@ namespace Weathering.Core
             mossBasis *= growthShare;
             dustBasis *= growthShare;
 
+            return new Bases { moss = mossBasis, grime = grimeBasis, rust = rustBasis, dust = dustBasis };
+        }
+
+        private static Amounts Finish(AmountInput input, Tuning tuning, Bases bases)
+        {
+            float wet = Clamp01(input.wetness);
+            float intact = input.burning ? 0f : 1f;
+            float mossShare, grimeShare, rustShare, dustShare, unused;
+            MaterialRule.Split(input.material ? input.mossFactor : 1f, out unused, out mossShare);
+            MaterialRule.Split(input.material ? input.grimeFactor : 1f, out unused, out grimeShare);
+            MaterialRule.Split(input.rustFactor, out unused, out rustShare);
+            MaterialRule.Split(input.material ? input.dustFactor : 1f, out unused, out dustShare);
+            float mossBasis = bases.moss, grimeBasis = bases.grime, rustBasis = bases.rust, dustBasis = bases.dust;
+
             float held = Clamp01(wet - (input.dryGround > 0f ? input.dryGround : 0f));
             float moss = tuning.moss ? mossBasis * held * Clamp01(input.warmth) * mossShare * intact * tuning.mossStrength : 0f;
             float grime = tuning.grime ? grimeBasis * (0.5f + 0.5f * wet) * grimeShare * tuning.grimeStrength : 0f;
@@ -155,6 +179,94 @@ namespace Weathering.Core
             float dust = tuning.dust && !input.sandless ? dustBasis * Clamp01(input.dryness) * Clamp01(input.heat) * dustShare * intact * tuning.dustStrength : 0f;
             float ivy = tuning.ivy ? mossBasis * held * Clamp01(input.warmth) * Climate.IvyShare(wet, input.heat) * (1f - Clamp01(input.winter)) * IvyPart * mossShare * intact * tuning.ivyStrength : 0f;
             return new Amounts(Amounts.FromUnit(moss), Amounts.FromUnit(grime), 0, Amounts.FromUnit(rust), Amounts.FromUnit(dust), Amounts.FromUnit(ivy));
+        }
+
+        internal static Amounts Compute(AmountInput input, Tuning tuning, PlacePast past, int since, int epochTick)
+        {
+            int first = FirstChange(past, since);
+            if (first < 0) return Compute(input, tuning);
+            if (!tuning.enabled) return default(Amounts);
+            if (!PlaceRule.Allowed(input.place, input.airless, input.underground, tuning) || !PlaceRule.Owned(input.owner, tuning)) return default(Amounts);
+            float cap = Clamp01(tuning.cap);
+            if (cap <= 0f) return default(Amounts);
+            int from = Math.Min(past.TickAt(first), epochTick);
+            byte was = past.BeforeAt(first);
+            Bases bases = CellStates.IsPlace(was) ? BasesOf(Earlier(input, epochTick - from, (Place)was), tuning, cap) : default(Bases);
+            for (int i = first; i < past.count; i++)
+            {
+                int begin = Math.Min(past.TickAt(i), epochTick);
+                int end = i + 1 < past.count ? Math.Min(past.TickAt(i + 1), epochTick) : epochTick;
+                byte state = i + 1 < past.count ? past.BeforeAt(i + 1) : (byte)input.place;
+                if (end <= begin || !CellStates.IsPlace(state)) continue;
+                bases = GrowOn(bases, input, (Place)state, tuning, cap, (end - begin) / (float)Schedule.TicksPerDay);
+            }
+            return Finish(input, tuning, bases);
+        }
+
+        internal static int SinceTick(AmountInput input, int epochTick)
+        {
+            float days = input.ageDays;
+            if (input.shipped)
+            {
+                float landed = input.landedDays > 0f ? input.landedDays : 0f;
+                if (input.ancient || landed < days) days = landed;
+            }
+            if (!(days > 0f)) return epochTick;
+            double since = epochTick - (double)days * Schedule.TicksPerDay;
+            return since <= int.MinValue ? int.MinValue : (int)since;
+        }
+
+        internal static int FirstChange(PlacePast past, int since)
+        {
+            long after = (long)since + PastRule.SettleTicks;
+            for (int i = 0; i < past.count; i++)
+                if (past.TickAt(i) > after) return i;
+            return -1;
+        }
+
+        private static AmountInput Earlier(AmountInput input, int ticks, Place place)
+        {
+            float days = ticks > 0 ? ticks / (float)Schedule.TicksPerDay : 0f;
+            input.place = place;
+            input.ageDays = input.ageDays > days ? input.ageDays - days : 0f;
+            input.landedDays = input.landedDays > days ? input.landedDays - days : 0f;
+            return input;
+        }
+
+        private static Bases GrowOn(Bases bases, AmountInput input, Place place, Tuning tuning, float cap, float days)
+        {
+            float vary = 1f - Variation + 2f * Variation * Hash.Unit(input.seed, 900);
+            float scale = cap * vary;
+            float growthCeiling = GrowthCeiling(input.owner, place), stainCeiling = StainCeiling(input.owner, place);
+            float share = GrowthShare(input.owner, place);
+            float mossSpeed, grimeSpeed, rustSpeed, dustSpeed, rustShare, unused;
+            MaterialRule.Split(input.material ? input.mossFactor : 1f, out mossSpeed, out unused);
+            MaterialRule.Split(input.material ? input.grimeFactor : 1f, out grimeSpeed, out unused);
+            MaterialRule.Split(input.rustFactor, out rustSpeed, out rustShare);
+            MaterialRule.Split(input.material ? input.dustFactor : 1f, out dustSpeed, out unused);
+            float placeSpeed = PlaceSpeed(place, tuning);
+            float stainRate = StainRate(input.owner, place) * placeSpeed;
+            bool rusts = rustShare > 0f && !(input.airless && Places.Outdoors(place));
+            bases.moss = Grow(bases.moss, MossRate(input.owner, place) * mossSpeed * placeSpeed, days, tuning, scale, growthCeiling, share);
+            bases.grime = Grow(bases.grime, stainRate * grimeSpeed, days, tuning, scale, stainCeiling, 1f);
+            if (rusts) bases.rust = Grow(bases.rust, stainRate * rustSpeed, days, tuning, scale, stainCeiling, 1f);
+            bases.dust = Grow(bases.dust, DustRate(input.owner, place) * dustSpeed * placeSpeed, days, tuning, scale, growthCeiling, share);
+            return bases;
+        }
+
+        private static float Grow(float basis, float rate, float days, Tuning tuning, float scale, float ceiling, float share)
+        {
+            if (!(rate > 0f) || !(days > 0f) || !(share > 0f) || !(scale > 0f)) return basis;
+            float had = basis / share;
+            if (had >= ceiling) return basis;
+            float grown = had / scale;
+            if (grown >= 1f) return basis;
+            float x = grown > 0f ? 1f - (float)Math.Sqrt(1f - grown) : 0f;
+            float next = AgeCurve(tuning.daysToFull > 0f ? x + rate * days / tuning.daysToFull : 1f);
+            next = Clamp01(scale * next);
+            if (next > ceiling) next = ceiling;
+            next *= share;
+            return next > basis ? next : basis;
         }
 
         private static float Basis(AmountInput input, Tuning tuning, float rate, float scale, float ceiling)

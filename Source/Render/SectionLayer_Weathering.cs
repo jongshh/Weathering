@@ -298,7 +298,7 @@ namespace Weathering.Render
         private static readonly List<Amounts> wallAmounts = new List<Amounts>();
         private static readonly List<int> wallSides = new List<int>();
         private static readonly List<bool> wallDone = new List<bool>();
-        private static readonly Dictionary<long, Amounts> sinceAmounts = new Dictionary<long, Amounts>();
+        private static readonly Dictionary<LentKey, Amounts> sinceAmounts = new Dictionary<LentKey, Amounts>();
         private static readonly List<bool> wallSplit = new List<bool>();
         private static int[] gridSource = new int[0], gridNearest = new int[0], gridDistance = new int[0], gridQueue = new int[0];
         private static readonly List<SootSource> sootSources = new List<SootSource>();
@@ -485,53 +485,67 @@ namespace Weathering.Render
                 {
                     if ((wallSides[w * Places.Count + p] & 15) == 0) continue;
                     anySide = true;
-                    Amounts amounts;
-                    int sides;
-                    Resolve(w, (Place)p, driver, moment, forced, out amounts, out sides);
-                    amounts = WeatheringModel.Edited(building, (Place)p, moment.facts, amounts);
-                    if ((sides & 15) == 0 || !amounts.Visible)
+                    Amounts whole;
+                    int wholeSides;
+                    Resolve(w, (Place)p, driver, moment, forced, out whole, out wholeSides);
+                    int parts = forced ? 0 : Parts(building, wholeSides & 15);
+                    for (int part = 0; part < (parts > 1 ? parts : 1); part++)
                     {
-                        ivied = 0;
-                        continue;
-                    }
-                    shows = true;
-                    if (amounts.Most > most) most = amounts.Most;
-                    byte weighed = AutoRule.Weighed(amounts);
-                    if (weighed > due) due = weighed;
-                    if (banded)
-                    {
-                        int open = sides & 15 & ~covered;
-                        for (int side = 0; side < 4; side++)
-                            if ((open & (1 << side)) != 0) bandBy[side] = amounts;
-                        bandSides |= open;
-                        quads += StampPrinter.Print(stamps, building, amounts, open, StampPrinter.Dust);
-                        if (amounts.ivy >= Channel.MinVisible)
+                        Amounts amounts = whole;
+                        int sides = wholeSides;
+                        if (parts > 1)
                         {
-                            if (overMesh == null) overMesh = GetSubMesh(overMaterial);
-                            quads += StampPrinter.Print(overMesh, building, amounts, open, StampPrinter.Ivy);
+                            int mask = partSides[part];
+                            sides = wholeSides & (mask | (mask << 4));
+                            amounts = Amounts.Smaller(whole, WeatheringModel.Weathered(
+                                WeatheringModel.AmountsFor(building, (Place)p, moment.facts, moment.epochTick, -1, partPasts[part]), moment.weather, (Place)p));
                         }
-                    }
-                    else quads += StampPrinter.Print(stamps, building, amounts, sides & 15);
-                    if (amounts.ivy < ivied) ivied = amounts.ivy;
-                    int floorSides = (sides >> 4) & (sides & 15) & ~covered;
-                    if (floorSides == 0 || floorMaterial == null) continue;
-                    if (!LendAll && !FloorRule.Lends(Weatherable.OwnerOf(building), Tuning.Current.floorOwned, Tuning.Current.floorOthers)) continue;
-                    if (floorStamps == null) floorStamps = GetSubMesh(floorMaterial);
-                    Func<Map, IntVec3, int> footLaid = AgelessFloors ? null : MapFacts.FloorLaidTick;
-                    int printed = 0;
-                    if (footLaid == null) printed = StampPrinter.PrintSkirt(floorStamps, building, amounts, floorSides);
-                    else
-                    {
-                        for (int side = 0; side < 4; side++)
+                        amounts = WeatheringModel.Edited(building, (Place)p, moment.facts, amounts);
+                        if ((sides & 15) == 0 || !amounts.Visible)
                         {
-                            if ((floorSides & (1 << side)) == 0) continue;
-                            int laid = footLaid(map, building.Position + GenAdj.CardinalDirections[side]);
-                            Amounts foot = laid >= 0 ? Since(w, (Place)p, amounts, laid, moment) : amounts;
-                            if (foot.Visible) printed += StampPrinter.PrintSkirt(floorStamps, building, foot, 1 << side);
+                            ivied = 0;
+                            continue;
                         }
+                        shows = true;
+                        if (amounts.Most > most) most = amounts.Most;
+                        byte weighed = AutoRule.Weighed(amounts);
+                        if (weighed > due) due = weighed;
+                        if (banded)
+                        {
+                            int open = sides & 15 & ~covered;
+                            for (int side = 0; side < 4; side++)
+                                if ((open & (1 << side)) != 0) bandBy[side] = amounts;
+                            bandSides |= open;
+                            quads += StampPrinter.Print(stamps, building, amounts, open, StampPrinter.Dust);
+                            if (amounts.ivy >= Channel.MinVisible)
+                            {
+                                if (overMesh == null) overMesh = GetSubMesh(overMaterial);
+                                quads += StampPrinter.Print(overMesh, building, amounts, open, StampPrinter.Ivy);
+                            }
+                        }
+                        else quads += StampPrinter.Print(stamps, building, amounts, sides & 15);
+                        if (amounts.ivy < ivied) ivied = amounts.ivy;
+                        int floorSides = (sides >> 4) & (sides & 15) & ~covered;
+                        if (floorSides == 0 || floorMaterial == null) continue;
+                        if (!LendAll && !FloorRule.Lends(Weatherable.OwnerOf(building), Tuning.Current.floorOwned, Tuning.Current.floorOthers)) continue;
+                        if (floorStamps == null) floorStamps = GetSubMesh(floorMaterial);
+                        Func<Map, IntVec3, int> footLaid = AgelessFloors ? null : MapFacts.FloorLaidTick;
+                        int printed = 0;
+                        if (footLaid == null) printed = StampPrinter.PrintSkirt(floorStamps, building, amounts, floorSides);
+                        else
+                        {
+                            for (int side = 0; side < 4; side++)
+                            {
+                                if ((floorSides & (1 << side)) == 0) continue;
+                                IntVec3 footCell = building.Position + GenAdj.CardinalDirections[side];
+                                int laid = footLaid(map, footCell);
+                                Amounts foot = Since(w, (Place)p, amounts, laid, WeatheringModel.PastAt(map, footCell), moment);
+                                if (foot.Visible) printed += StampPrinter.PrintSkirt(floorStamps, building, foot, 1 << side);
+                            }
+                        }
+                        quads += printed;
+                        floorQuads += printed;
                     }
-                    quads += printed;
-                    floorQuads += printed;
                 }
                 if (banded)
                 {
@@ -673,7 +687,7 @@ namespace Weathering.Render
                         int fromSides;
                         Resolve(w, at, driver, moment, forced, out from, out fromSides);
                         int bridgeTick = bridgeLaid != null ? bridgeLaid(map, cell) : -1;
-                        if (bridgeTick >= 0 && from.Visible) from = Since(w, at, from, bridgeTick, moment);
+                        if (from.Visible) from = Since(w, at, from, bridgeTick, WeatheringModel.PastAt(map, cell), moment);
                         Amounts near = from.Visible ? FloorRule.Amount(from, distance) : default(Amounts);
                         if (near.moss > show.moss) show.moss = near.moss;
                         if (near.grime > show.grime) show.grime = near.grime;
@@ -711,7 +725,7 @@ namespace Weathering.Render
                     if (wall.Visible)
                     {
                         int floorTick = floorLaid != null ? floorLaid(map, cell) : -1;
-                        if (floorTick >= 0) wall = Since(w, floorAt, wall, floorTick, moment);
+                        wall = Since(w, floorAt, wall, floorTick, WeatheringModel.PastAt(map, cell), moment);
                         take = FloorRule.Amount(wall, distance);
                     }
                 }
@@ -884,7 +898,7 @@ namespace Weathering.Render
             }
             Building building = walls[w];
             Split(w);
-            amounts = WeatheringModel.AmountsFor(building, place, moment.facts, moment.epochTick);
+            amounts = WeatheringModel.AmountsFor(building, place, moment.facts, moment.epochTick, -1, wallSides[slot] & 15);
             sides = wallSides[slot];
             sides |= Weatherable.FloorSides(building, sides) << 4;
             if (!forced) amounts = driver.Memory.Settle(Places.Key(building.thingIDNumber, place), moment.epoch, moment.stamp, amounts, sides, BuildingState.Health(building), out sides);
@@ -894,23 +908,64 @@ namespace Weathering.Render
             wallDone[slot] = true;
         }
 
-        private static Amounts Since(int w, Place place, Amounts shown, int laid, MapDrawLayer_WeatheringDriver.Moment moment)
+        private static Amounts Since(int w, Place place, Amounts shown, int laid, PlacePast past, MapDrawLayer_WeatheringDriver.Moment moment)
         {
-            int day = (int)(((long)laid + Schedule.TicksPerDay - 1) / Schedule.TicksPerDay);
-            long key = ((long)(w * Places.Count + (int)place) << 32) | (uint)day;
+            if (laid < 0 && past.count == 0) return shown;
+            int day = laid >= 0 ? (int)(((long)laid + Schedule.TicksPerDay - 1) / Schedule.TicksPerDay) : -1;
+            var key = new LentKey { slotDay = ((long)(w * Places.Count + (int)place) << 32) | (uint)day, past = past };
             Amounts capped;
             if (sinceAmounts.TryGetValue(key, out capped)) return capped;
-            Amounts own = WeatheringModel.AmountsFor(walls[w], place, moment.facts, moment.epochTick, day * Schedule.TicksPerDay);
+            Amounts own = WeatheringModel.AmountsFor(walls[w], place, moment.facts, moment.epochTick, day >= 0 ? day * Schedule.TicksPerDay : -1, past);
             own = WeatheringModel.Weathered(own, moment.weather, place);
-            capped = shown;
-            if (own.moss < capped.moss) capped.moss = own.moss;
-            if (own.grime < capped.grime) capped.grime = own.grime;
-            if (own.rust < capped.rust) capped.rust = own.rust;
-            if (own.soot < capped.soot) capped.soot = own.soot;
-            if (own.dust < capped.dust) capped.dust = own.dust;
-            if (own.ivy < capped.ivy) capped.ivy = own.ivy;
+            capped = Amounts.Smaller(shown, own);
             sinceAmounts[key] = capped;
             return capped;
+        }
+
+        private struct LentKey : IEquatable<LentKey>
+        {
+            public long slotDay;
+            public PlacePast past;
+
+            public bool Equals(LentKey other)
+            {
+                return slotDay == other.slotDay && past.Same(other.past);
+            }
+
+            public override bool Equals(object other)
+            {
+                return other is LentKey && Equals((LentKey)other);
+            }
+
+            public override int GetHashCode()
+            {
+                return slotDay.GetHashCode() * 31 + past.Hash();
+            }
+        }
+
+        private static readonly int[] partSides = new int[4];
+        private static readonly PlacePast[] partPasts = new PlacePast[4];
+
+        private static int Parts(Building building, int sides)
+        {
+            Map map = building.Map;
+            int parts = 0;
+            for (int i = 0; i < 4; i++)
+            {
+                int bit = 1 << i;
+                if ((sides & bit) == 0) continue;
+                PlacePast past = WeatheringModel.PastAt(map, building.Position + GenAdj.CardinalDirections[i]);
+                int k = 0;
+                while (k < parts && !partPasts[k].Same(past)) k++;
+                if (k == parts)
+                {
+                    partPasts[parts] = past;
+                    partSides[parts] = 0;
+                    parts++;
+                }
+                partSides[k] |= bit;
+            }
+            return parts;
         }
 
         private static byte Most(Amounts amounts, bool seamed)

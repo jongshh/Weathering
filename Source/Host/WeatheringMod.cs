@@ -50,6 +50,7 @@ namespace Weathering.Host
             MapFacts.ShipLanded = MapComponent_WeatheringUpkeep.ShipLanded;
             MapFacts.BridgeLaidTick = MapComponent_WeatheringUpkeep.BridgeLaidTick;
             MapFacts.FloorLaidTick = MapComponent_WeatheringUpkeep.FloorLaidTick;
+            MapFacts.PastAt = MapComponent_WeatheringUpkeep.PastAt;
             MapFacts.OwnedAtStart = GameComponent_WeatheringUpkeep.OwnedAtStart;
             MapFacts.StartDegree = ScenPart_StartWeathering.OfGame;
             MapFacts.GeneratedUpTo = MapComponent_WeatheringUpkeep.GeneratedUpTo;
@@ -110,9 +111,22 @@ namespace Weathering.Host
             }
         }
 
+        private static void PrepareOrders()
+        {
+            try
+            {
+                AutoLook.Prepare();
+            }
+            catch (Exception e)
+            {
+                Log.Error("[Weathering] Giving the automatic orders a material of their own failed. They are drawn as orders placed by hand, whatever the setting: " + e);
+            }
+        }
+
         private static void Warm()
         {
             LongEventHandler.ExecuteWhenFinished(PrepareFloors);
+            LongEventHandler.ExecuteWhenFinished(PrepareOrders);
             try
             {
                 var defs = DefDatabase<ThingDef>.AllDefsListForReading;
@@ -274,6 +288,7 @@ namespace Weathering.Host
             RestoreGizmo.Wanted = settings.restoreGizmo;
             AutoRestore.Mode = settings.autoRestore == AutoRestore.Home || settings.autoRestore == AutoRestore.Zone ? settings.autoRestore : AutoRestore.Off;
             AutoRestore.Threshold = Mathf.Clamp(settings.autoThreshold, AutoRule.Least, AutoRule.Most);
+            AutoLook.Shown = settings.autoMarks;
             BenchUse.Enabled = settings.useUpkeep;
             MapDrawLayer_WeatheringDriver.HideThingsBeyond = settings.HideThingsBeyond;
             MapPreparation.Wanted = settings.preload;
@@ -281,6 +296,7 @@ namespace Weathering.Host
             EffectTuning.benchStrength = settings.effectBenchStrength;
             EffectTuning.doorStrength = settings.effectDoorStrength;
             EffectTuning.beautyStrength = settings.effectBeautyStrength;
+            EffectTuning.ivyBeauty = settings.effectIvyBeauty;
             EffectTuning.cleanStrength = settings.effectCleanStrength;
             RimTalkBridge.Wanted = settings.rimTalkContext;
         }

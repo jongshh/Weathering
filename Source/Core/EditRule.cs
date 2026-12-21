@@ -11,6 +11,7 @@ namespace Weathering.Core
         internal readonly byte[] high = { 255, 255, 255, 255, 255, 255 };
         internal int ageShift;
         internal int ageLow;
+        internal int ageTick = int.MinValue;
 
         internal bool ChannelsTouched
         {
@@ -56,8 +57,9 @@ namespace Weathering.Core
             }
         }
 
-        internal static void TakeAge(Edit edit, int ticks)
+        internal static void TakeAge(Edit edit, int ticks, int now = int.MinValue)
         {
+            if (now != int.MinValue) edit.ageTick = now;
             long shift = (long)edit.ageShift + ticks;
             if (shift > MostAgeTicks) shift = MostAgeTicks;
             if (shift < -MostAgeTicks) shift = -MostAgeTicks;

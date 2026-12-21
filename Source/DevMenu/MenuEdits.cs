@@ -57,13 +57,13 @@ namespace Weathering.DevMenu
                     var building = here[i] as Building;
                     if (building == null || !seen.Add(building.thingIDNumber)) continue;
                     if (Weatherable.KindOf(building.def) == Weatherable.Kind.None) continue;
-                    EditRule.TakeAge(Edits.ThingToChange(map, building.thingIDNumber), ticks);
+                    EditRule.TakeAge(Edits.ThingToChange(map, building.thingIDNumber), ticks, Find.TickManager.TicksGame);
                     Edits.DoneThing(map, building.thingIDNumber);
                     reach = reach.Encapsulate(building.OccupiedRect());
                     things++;
                 }
                 if (!Counts(map, cell, true)) continue;
-                EditRule.TakeAge(Edits.CellToChange(map, cell), ticks);
+                EditRule.TakeAge(Edits.CellToChange(map, cell), ticks, Find.TickManager.TicksGame);
                 Edits.DoneCell(map, cell);
                 cells++;
             }

@@ -6,6 +6,7 @@ namespace Weathering.Core
     {
         internal static bool bench, door, beauty, clean;
         internal static float benchStrength = 1f, doorStrength = 1f, beautyStrength = 1f, cleanStrength = 1f;
+        internal static bool ivyBeauty;
 
         internal static bool Rooms { get { return beauty || clean; } }
     }
@@ -16,6 +17,7 @@ namespace Weathering.Core
         internal const float DoorLoss = 0.40f;
         internal const float BeautyShare = 0.5f;
         internal const float BeautyFlat = 3f;
+        internal const float IvyBeautyFlat = 2f;
         internal const float CleanFlat = 2f;
         internal const float WallShare = 0.5f;
         internal const float LeastSpeed = 0.2f;
@@ -55,6 +57,13 @@ namespace Weathering.Core
             if (!(w > 0f) || !(s > 0f)) return value;
             if (value > 0f) value *= 1f - Clamp01(BeautyShare * w * s);
             return value - BeautyFlat * w * s;
+        }
+
+        internal static float IvyBeauty(float value, float ivy, float strength)
+        {
+            float grown = Clamp01(ivy / AmountModel.IvyPart), s = Strength(strength);
+            if (!(grown > 0f) || !(s > 0f)) return value;
+            return value + IvyBeautyFlat * grown * s;
         }
 
         internal static float Dirt(float moss, float grime)

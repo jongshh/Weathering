@@ -2,15 +2,19 @@ using System.Collections.Generic;
 using RimWorld;
 using Verse;
 using Verse.AI;
+using Weathering.Core;
+using Weathering.Render;
 
 namespace Weathering.Upkeep
 {
     internal sealed class JobDriver_RestoreAppearance : JobDriver
     {
-        internal const float Work = 180f;
-
         private float workLeft;
         private float totalWork;
+        private byte drawnAtStart;
+
+        internal float TotalWork { get { return totalWork; } }
+        internal byte DrawnAtStart { get { return drawnAtStart; } }
 
         private static readonly Dictionary<int, Pawn> working = new Dictionary<int, Pawn>();
 
@@ -118,8 +122,9 @@ namespace Weathering.Upkeep
             {
                 if (!(totalWork > 0f))
                 {
-                    totalWork = Work;
-                    workLeft = Work;
+                    drawnAtStart = DrawnOn(pawn.Map, onCell, cell, job.targetA.Thing);
+                    totalWork = RestoreWork.For(drawnAtStart);
+                    workLeft = totalWork;
                 }
             };
             work.tickIntervalAction = delegate(int delta)
@@ -156,6 +161,14 @@ namespace Weathering.Upkeep
             };
             done.defaultCompleteMode = ToilCompleteMode.Instant;
             yield return done;
+        }
+
+        internal static byte DrawnOn(Map map, bool onCell, IntVec3 cell, Thing thing)
+        {
+            MapDrawLayer_WeatheringDriver driver = map != null ? MapDrawLayer_WeatheringDriver.For(map) : null;
+            if (driver == null) return 0;
+            if (onCell) return cell.InBounds(map) ? driver.FloorShownAt(map.cellIndices.CellToIndex(cell)) : (byte)0;
+            return thing != null ? driver.DrawnOf(thing.thingIDNumber) : (byte)0;
         }
 
         public override void ExposeData()

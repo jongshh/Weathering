@@ -55,6 +55,28 @@ namespace Weathering.Core
             }
         }
 
+        public static Amounts Larger(Amounts a, Amounts b)
+        {
+            if (b.moss > a.moss) a.moss = b.moss;
+            if (b.grime > a.grime) a.grime = b.grime;
+            if (b.soot > a.soot) a.soot = b.soot;
+            if (b.rust > a.rust) a.rust = b.rust;
+            if (b.dust > a.dust) a.dust = b.dust;
+            if (b.ivy > a.ivy) a.ivy = b.ivy;
+            return a;
+        }
+
+        public static Amounts Smaller(Amounts a, Amounts b)
+        {
+            if (b.moss < a.moss) a.moss = b.moss;
+            if (b.grime < a.grime) a.grime = b.grime;
+            if (b.soot < a.soot) a.soot = b.soot;
+            if (b.rust < a.rust) a.rust = b.rust;
+            if (b.dust < a.dust) a.dust = b.dust;
+            if (b.ivy < a.ivy) a.ivy = b.ivy;
+            return a;
+        }
+
         public static byte FromUnit(float value)
         {
             if (!(value > 0f)) return 0;
