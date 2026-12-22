@@ -10,7 +10,7 @@ namespace Weathering.Host
     {
         private const float Widest = 820f, RowHeight = 30f, TitleHeight = 32f, Pad = 10f;
         private const float LabelWidth = 300f, ValueWidth = 170f;
-        private const int Groups = 17;
+        private const int Groups = 18;
         private const float TabHeight = 32f;
         internal const int TabGeneral = 0, TabWeathering = 1, TabRestore = 2, TabEffects = 3, TabAdvanced = 4, Tabs = 5;
         private static readonly string[] TabKeys = { "WX_TabGeneral", "WX_TabWeathering", "WX_TabRestore", "WX_TabEffects", "WX_TabAdvanced" };
@@ -18,7 +18,7 @@ namespace Weathering.Host
         private static readonly string[] PlaceKeys = { "WX_PlaceOutdoor", "WX_PlaceIndoor", "WX_PlaceSpace", "WX_PlaceUnderground", "WX_PlacePlayer" };
         private static readonly string[] AutoKeys = { "WX_AutoOff", "WX_AutoHome", "WX_AutoZone" };
         private static readonly string[] DustStyleKeys = { "WX_DustStyleSoft", "WX_DustStyleGrainy" };
-        private static readonly string[] MarkStyleKeys = { "WX_MarkStyleA", "WX_MarkStyleB" };
+        internal static readonly string[] MarkStyleKeys = { "WX_MarkStyleA", "WX_MarkStyleB" };
 
         private static int tab;
         private static readonly Vector2[] scrolls = new Vector2[Tabs];
@@ -85,6 +85,7 @@ namespace Weathering.Host
             var view = new Rect(0f, 0f, body.width - 18f, ViewHeight);
             sliders = 0;
             lines = 0;
+            RestartCount = 0;
             Widgets.BeginScrollView(body, ref scrolls[shown], view, true);
             var list = new Listing_Standard { maxOneColumn = true };
             list.Begin(new Rect(0f, 0f, Mathf.Min(view.width, Widest), 100000f));
@@ -101,9 +102,22 @@ namespace Weathering.Host
             Widgets.EndScrollView();
         }
 
+        private static readonly string[] PresetKeys = { "WX_PresetGentle", "WX_PresetPlain", "WX_PresetFast" };
+
+        internal static void Presets(Listing_Standard list, WeatheringSettings s)
+        {
+            int at = s.Preset;
+            int picked = Choice(list, at == PresetRule.Own ? "WX_PresetOwn" : "WX_Preset", at, PresetKeys, 0, true);
+            if (picked != at) s.Preset = picked;
+        }
+
         private static void General(Listing_Standard list, WeatheringSettings s)
         {
-            Listing_Standard box = Begin(list, 0, "WX_SectionGeneral");
+            Listing_Standard box = Begin(list, 17, "WX_SectionPreset");
+            Presets(box, s);
+            End(list, box, 17);
+
+            box = Begin(list, 0, "WX_SectionGeneral");
             Check(box, "WX_Enabled", ref s.enabled);
             s.cap = Slider(box, "WX_Cap", s.cap, 0f, 1f, 0.05f, Percent(s.cap));
             s.daysToFull = Slider(box, "WX_DaysToFull", s.daysToFull, 30f, 600f, 15f, "WX_DaysYears".Translate(s.daysToFull.ToString("0"), (s.daysToFull / 60f).ToString("0.#")));
@@ -129,6 +143,7 @@ namespace Weathering.Host
             if (s.stain || s.rust || s.soot) s.markStyle = Choice(box, "WX_MarkStyle", s.markStyle, MarkStyleKeys);
             Check(box, "WX_FloorOwned", ref s.floorOwned);
             Check(box, "WX_FloorOthers", ref s.floorOthers);
+            if (s.floorOwned || s.floorOthers) s.floorAmount = Slider(box, "WX_FloorAmount", s.floorAmount, FloorRule.LeastPart, 1f, 0.05f, Percent(s.floorAmount), 1);
             s.hideFarZoom = Slider(box, "WX_HideFar", s.hideFarZoom, WeatheringSettings.HideFarLeast, WeatheringSettings.HideFarNever, 3f,
                 s.hideFarZoom >= WeatheringSettings.HideFarNever ? "WX_HideFarNever".Translate() : "WX_HideFarFrom".Translate(s.hideFarZoom.ToString("0")));
             End(list, box, 10);
@@ -190,29 +205,48 @@ namespace Weathering.Host
             End(list, box, 4);
         }
 
+        internal static int RestartCount;
+        private static readonly Color Warning = new Color(1f, 0.82f, 0.35f);
+
+        private static void Restart(Listing_Standard list, bool wanted, bool running)
+        {
+            if (wanted == running) return;
+            RestartCount++;
+            Rect row = list.GetRect(RowHeight - 4f);
+            GUI.color = Warning;
+            Text.Anchor = TextAnchor.MiddleLeft;
+            Widgets.Label(new Rect(row.x + ChildIndent, row.y, row.width - ChildIndent, row.height), "WX_RestartNeeded".Translate());
+            Text.Anchor = TextAnchor.UpperLeft;
+            GUI.color = Color.white;
+        }
+
         private static void Effects(Listing_Standard list, WeatheringSettings s)
         {
             Listing_Standard box = Begin(list, 5, "WX_SectionEffects");
             box.Label("WX_EffectsNote".Translate(), -1f, (string)null);
             box.Gap(4f);
             Check(box, "WX_EffectBench", ref s.effectBench);
+            Restart(box, s.effectBench, EffectTuning.bench);
             if (s.effectBench) s.effectBenchStrength = Slider(box, "WX_EffectStrength", s.effectBenchStrength, 0f, 2f, 0.1f, Percent(s.effectBenchStrength), 1);
             Check(box, "WX_EffectBeauty", ref s.effectBeauty);
+            Restart(box, s.effectBeauty, EffectTuning.beauty);
             if (s.effectBeauty)
             {
                 s.effectBeautyStrength = Slider(box, "WX_EffectStrength", s.effectBeautyStrength, 0f, 2f, 0.1f, Percent(s.effectBeautyStrength), 1);
                 Check(box, "WX_EffectIvyBeauty", ref s.effectIvyBeauty, 1);
             }
             Check(box, "WX_EffectClean", ref s.effectClean);
+            Restart(box, s.effectClean, EffectTuning.clean);
             if (s.effectClean) s.effectCleanStrength = Slider(box, "WX_EffectStrength", s.effectCleanStrength, 0f, 2f, 0.1f, Percent(s.effectCleanStrength), 1);
             End(list, box, 5);
 
             box = Begin(list, 6, "WX_SectionEffectDoor");
-            GUI.color = new Color(1f, 0.82f, 0.35f);
+            GUI.color = Warning;
             box.Label("WX_EffectDoorWarning".Translate(), -1f, (string)null);
             GUI.color = Color.white;
             box.Gap(4f);
             Check(box, "WX_EffectDoor", ref s.effectDoor);
+            Restart(box, s.effectDoor, EffectTuning.door);
             if (s.effectDoor) s.effectDoorStrength = Slider(box, "WX_EffectStrength", s.effectDoorStrength, 0f, 2f, 0.1f, Percent(s.effectDoorStrength), 1);
             End(list, box, 6);
 
@@ -363,7 +397,7 @@ namespace Weathering.Host
             return Mathf.RoundToInt(value * 100f) + "%";
         }
 
-        private static void Check(Listing_Standard list, string key, ref bool value, int depth = 0)
+        internal static void Check(Listing_Standard list, string key, ref bool value, int depth = 0)
         {
             lines++;
             Rect row = list.GetRect(RowHeight);
@@ -451,7 +485,7 @@ namespace Weathering.Host
         internal static string PressChoiceKey;
         internal static int PressChoiceValue;
 
-        private static int Choice(Listing_Standard list, string key, int value, string[] keys, int depth = 0)
+        internal static int Choice(Listing_Standard list, string key, int value, string[] keys, int depth = 0, bool orNone = false)
         {
             if (PressChoiceKey == key)
             {
@@ -468,7 +502,7 @@ namespace Weathering.Host
             Widgets.Label(name, key.Translate());
             Text.Anchor = TextAnchor.UpperLeft;
             float cell = (row.width - LabelWidth) / keys.Length;
-            if (value < 0 || value >= keys.Length) value = 0;
+            if (value < 0 || value >= keys.Length) value = orNone ? -1 : 0;
             for (int i = 0; i < keys.Length; i++)
             {
                 var at = new Rect(row.x + LabelWidth + i * cell, row.y + (row.height - 24f) / 2f, cell - 14f, 24f);

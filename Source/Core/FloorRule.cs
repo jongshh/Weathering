@@ -11,6 +11,16 @@ namespace Weathering.Core
             return wall == Owner.Player ? owned : others;
         }
 
+        internal const float SeamsMostly = 0.5f, LeastPart = 0.1f;
+
+        internal static Amounts Part(Amounts lent, float part)
+        {
+            if (part >= 1f) return lent;
+            if (!(part > 0f)) return default(Amounts);
+            return new Amounts((byte)(lent.moss * part + 0.5f), (byte)(lent.grime * part + 0.5f), (byte)(lent.soot * part + 0.5f),
+                (byte)(lent.rust * part + 0.5f), (byte)(lent.dust * part + 0.5f), (byte)(lent.ivy * part + 0.5f));
+        }
+
         internal static byte SeamIvy(byte ivy)
         {
             return (byte)(ivy * SeamIvyShare + 0.5f);

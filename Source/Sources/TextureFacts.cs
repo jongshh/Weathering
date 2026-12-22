@@ -25,6 +25,30 @@ namespace Weathering.Sources
             return (object)core != null && core.TryEnsureGpuAllocated();
         }
 
+        internal static bool CopiesAsIs(Texture2D from, Texture2D onto, int levels)
+        {
+            if (from == null || onto == null) return false;
+            Waylith.Rendering.GpuTextureAllocation source = from.GpuTexture, target = onto.GpuTexture;
+            if ((object)source == null || (object)target == null) return false;
+            return source.Format == target.Format && source.Swizzle.IsIdentity && target.Swizzle.IsIdentity
+                && source.MipCount >= levels && target.MipCount >= levels;
+        }
+
+        internal static Waylith.Rendering.GpuTextureAllocation GpuOf(Texture2D texture)
+        {
+            return texture != null ? texture.GpuTexture : null;
+        }
+
+        internal static Brutal.VulkanApi.VkFormat FormatOf(Waylith.Rendering.GpuTextureAllocation gpu)
+        {
+            return gpu.Format;
+        }
+
+        internal static bool AsMade(Waylith.Rendering.GpuTextureAllocation gpu, Brutal.VulkanApi.VkFormat format, int levels)
+        {
+            return (object)gpu != null && gpu.Format == format && gpu.Swizzle.IsIdentity && gpu.MipCount >= levels;
+        }
+
         internal static bool UploadLost(Texture2D texture)
         {
             if (texture == null) return false;

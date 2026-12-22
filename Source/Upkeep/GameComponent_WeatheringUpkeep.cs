@@ -13,6 +13,8 @@ namespace Weathering.Upkeep
         private List<int> floorInFlightTicks = new List<int>();
         private HashSet<int> startOwned = new HashSet<int>();
         private bool startNoted;
+        private bool fromSave;
+        internal bool FirstTime;
         private static GameComponent_WeatheringUpkeep last;
 
         public GameComponent_WeatheringUpkeep(Game game)
@@ -93,8 +95,14 @@ namespace Weathering.Upkeep
             }
         }
 
+        public override void LoadedGame()
+        {
+            FirstTime = !fromSave;
+        }
+
         public override void ExposeData()
         {
+            if (Scribe.mode == LoadSaveMode.LoadingVars) fromSave = true;
             Scribe_Collections.Look(ref inFlight, "inFlight", LookMode.Value, LookMode.Value);
             if (Scribe.mode != LoadSaveMode.Saving && inFlight == null) inFlight = new Dictionary<int, int>();
             if (Scribe.mode != LoadSaveMode.Saving || zoneInFlight.Count > 0) Scribe_Collections.Look(ref zoneInFlight, "zoneInFlight", LookMode.Value);

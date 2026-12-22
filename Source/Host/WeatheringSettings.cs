@@ -24,8 +24,11 @@ namespace Weathering.Host
         public bool softMarks = true;
         public int mossStyle = 1;
         public bool floorSeams = true;
-        public bool floorOwned = true;
+        public bool floorOwned;
         public bool floorOthers = true;
+        public float floorAmount = FloorRule.SeamsMostly;
+        private const bool FloorOwnedBefore = true;
+        private const float FloorAmountBefore = 1f;
         public bool wallBands = true;
         public bool ivy = true;
         public float ivyStrength = IvyStrengthDefault;
@@ -78,8 +81,27 @@ namespace Weathering.Host
         public List<string> excludedFloors = new List<string>();
         public List<string> includedFloors = new List<string>();
 
+        internal int generation = NoticeRule.Generation;
+        internal int noticeSeen;
+        internal bool read;
+
+        private static void Keep<T>(ref T value, string label, T start)
+        {
+            Scribe_Values.Look(ref value, label, start, true);
+        }
+
+        internal void AsBefore()
+        {
+            floorOwned = FloorOwnedBefore;
+            floorAmount = FloorAmountBefore;
+        }
+
         public override void ExposeData()
         {
+            if (Scribe.mode == LoadSaveMode.LoadingVars) read = true;
+            Keep(ref generation, "generation", 0);
+            Keep(ref noticeSeen, "noticeSeen", 0);
+            bool before = Scribe.mode == LoadSaveMode.LoadingVars && generation < 1;
             Scribe_Collections.Look(ref excludedFloors, "excludedFloorDefs", LookMode.Value);
             if (excludedFloors == null) excludedFloors = new List<string>();
             if (Scribe.mode == LoadSaveMode.LoadingVars) excludedFloors.RemoveAll(name => string.IsNullOrEmpty(name));
@@ -95,78 +117,79 @@ namespace Weathering.Host
             Scribe_Collections.Look(ref outlineOnly, "outlineOnlyDefs", LookMode.Value);
             if (outlineOnly == null) outlineOnly = new List<string>();
             if (Scribe.mode == LoadSaveMode.LoadingVars) outlineOnly.RemoveAll(name => string.IsNullOrEmpty(name));
-            Scribe_Values.Look(ref enabled, "enabled", true);
-            Scribe_Values.Look(ref moss, "moss", true);
-            Scribe_Values.Look(ref stain, "stain", true);
-            Scribe_Values.Look(ref rust, "rust", true);
-            Scribe_Values.Look(ref soot, "soot", true);
-            Scribe_Values.Look(ref dust, "dust", true);
-            Scribe_Values.Look(ref mossStrength, "mossStrength", 1f);
-            Scribe_Values.Look(ref stainStrength, "stainStrength", 1f);
-            Scribe_Values.Look(ref rustStrength, "rustStrength", 1f);
-            Scribe_Values.Look(ref sootStrength, "sootStrength", 1f);
-            Scribe_Values.Look(ref dustStrength, "dustStrength", 1f);
-            Scribe_Values.Look(ref dustStyle, "dustStyle", 0);
-            Scribe_Values.Look(ref markStyle, "markStyle", 1);
-            Scribe_Values.Look(ref softMarks, "softMarks", true);
-            Scribe_Values.Look(ref ivy, "ivy", true);
-            Scribe_Values.Look(ref mossStyle, "mossStyle", 1);
-            Scribe_Values.Look(ref floorSeams, "floorSeams", true);
-            Scribe_Values.Look(ref floorOwned, "floorOwned", true);
-            Scribe_Values.Look(ref floorOthers, "floorOthers", true);
-            Scribe_Values.Look(ref wallBands, "wallBands", true);
-            Scribe_Values.Look(ref ivyStrength, "ivyStrength", IvyStrengthDefault);
-            Scribe_Values.Look(ref daysToFull, "daysToFull", DaysToFullDefault);
-            Scribe_Values.Look(ref updateDays, "updateDays", 15);
-            Scribe_Values.Look(ref cap, "cap", 1f);
-            Scribe_Values.Look(ref placeOutdoor, "placeOutdoor", true);
-            Scribe_Values.Look(ref outdoorSpeed, "outdoorSpeed", 1f);
-            Scribe_Values.Look(ref indoorSpeed, "indoorSpeed", 1f);
-            Scribe_Values.Look(ref placeIndoor, "placeIndoor", true);
-            Scribe_Values.Look(ref placeSpace, "placeSpace", true);
-            Scribe_Values.Look(ref placeUnderground, "placeUnderground", true);
-            Scribe_Values.Look(ref playerOwned, "playerOwned", true);
-            Scribe_Values.Look(ref freshStart, "freshStart", false);
-            Scribe_Values.Look(ref looseChunks, "looseChunks", false);
-            Scribe_Values.Look(ref looseBones, "looseBones", false);
-            Scribe_Values.Look(ref useUpkeep, "useUpkeep", false);
-            Scribe_Values.Look(ref restoreOrder, "restoreOrder", true);
-            Scribe_Values.Look(ref hideFarZoom, "hideFarZoom", HideFarDefault);
-            Scribe_Values.Look(ref preload, "preload", true);
-            Scribe_Values.Look(ref cacheAuto, "cacheAuto", true);
-            Scribe_Values.Look(ref cacheMb, "cacheMb", CacheCapRule.DefaultMb);
-            Scribe_Values.Look(ref restoreGizmo, "restoreGizmo", true);
-            Scribe_Values.Look(ref autoRestore, "autoRestore", AutoRestoreDefault);
-            Scribe_Values.Look(ref autoThreshold, "autoThreshold", AutoRule.Default);
-            Scribe_Values.Look(ref autoMarks, "autoMarks", true);
-            Scribe_Values.Look(ref effectBench, "effectBench", false);
-            Scribe_Values.Look(ref effectDoor, "effectDoor", false);
-            Scribe_Values.Look(ref effectBeauty, "effectBeauty", false);
-            Scribe_Values.Look(ref effectClean, "effectClean", false);
-            Scribe_Values.Look(ref effectBenchStrength, "effectBenchStrength", 1f);
-            Scribe_Values.Look(ref effectDoorStrength, "effectDoorStrength", 1f);
-            Scribe_Values.Look(ref effectBeautyStrength, "effectBeautyStrength", 1f);
-            Scribe_Values.Look(ref effectIvyBeauty, "effectIvyBeauty", true);
-            Scribe_Values.Look(ref effectCleanStrength, "effectCleanStrength", 1f);
-            Scribe_Values.Look(ref rimTalkContext, "rimTalkContext", true);
-            Scribe_Values.Look(ref settlementDaysMin, "settlementDaysMin", 30f);
-            Scribe_Values.Look(ref settlementDaysMax, "settlementDaysMax", 120f);
+            Keep(ref enabled, "enabled", true);
+            Keep(ref moss, "moss", true);
+            Keep(ref stain, "stain", true);
+            Keep(ref rust, "rust", true);
+            Keep(ref soot, "soot", true);
+            Keep(ref dust, "dust", true);
+            Keep(ref mossStrength, "mossStrength", 1f);
+            Keep(ref stainStrength, "stainStrength", 1f);
+            Keep(ref rustStrength, "rustStrength", 1f);
+            Keep(ref sootStrength, "sootStrength", 1f);
+            Keep(ref dustStrength, "dustStrength", 1f);
+            Keep(ref dustStyle, "dustStyle", 0);
+            Keep(ref markStyle, "markStyle", 1);
+            Keep(ref softMarks, "softMarks", true);
+            Keep(ref ivy, "ivy", true);
+            Keep(ref mossStyle, "mossStyle", 1);
+            Keep(ref floorSeams, "floorSeams", true);
+            Keep(ref floorOwned, "floorOwned", before && FloorOwnedBefore);
+            Keep(ref floorOthers, "floorOthers", true);
+            Keep(ref floorAmount, "floorAmount", before ? FloorAmountBefore : FloorRule.SeamsMostly);
+            Keep(ref wallBands, "wallBands", true);
+            Keep(ref ivyStrength, "ivyStrength", IvyStrengthDefault);
+            Keep(ref daysToFull, "daysToFull", DaysToFullDefault);
+            Keep(ref updateDays, "updateDays", 15);
+            Keep(ref cap, "cap", 1f);
+            Keep(ref placeOutdoor, "placeOutdoor", true);
+            Keep(ref outdoorSpeed, "outdoorSpeed", 1f);
+            Keep(ref indoorSpeed, "indoorSpeed", 1f);
+            Keep(ref placeIndoor, "placeIndoor", true);
+            Keep(ref placeSpace, "placeSpace", true);
+            Keep(ref placeUnderground, "placeUnderground", true);
+            Keep(ref playerOwned, "playerOwned", true);
+            Keep(ref freshStart, "freshStart", false);
+            Keep(ref looseChunks, "looseChunks", false);
+            Keep(ref looseBones, "looseBones", false);
+            Keep(ref useUpkeep, "useUpkeep", false);
+            Keep(ref restoreOrder, "restoreOrder", true);
+            Keep(ref hideFarZoom, "hideFarZoom", HideFarDefault);
+            Keep(ref preload, "preload", true);
+            Keep(ref cacheAuto, "cacheAuto", true);
+            Keep(ref cacheMb, "cacheMb", CacheCapRule.DefaultMb);
+            Keep(ref restoreGizmo, "restoreGizmo", true);
+            Keep(ref autoRestore, "autoRestore", AutoRestoreDefault);
+            Keep(ref autoThreshold, "autoThreshold", AutoRule.Default);
+            Keep(ref autoMarks, "autoMarks", true);
+            Keep(ref effectBench, "effectBench", false);
+            Keep(ref effectDoor, "effectDoor", false);
+            Keep(ref effectBeauty, "effectBeauty", false);
+            Keep(ref effectClean, "effectClean", false);
+            Keep(ref effectBenchStrength, "effectBenchStrength", 1f);
+            Keep(ref effectDoorStrength, "effectDoorStrength", 1f);
+            Keep(ref effectBeautyStrength, "effectBeautyStrength", 1f);
+            Keep(ref effectIvyBeauty, "effectIvyBeauty", true);
+            Keep(ref effectCleanStrength, "effectCleanStrength", 1f);
+            Keep(ref rimTalkContext, "rimTalkContext", true);
+            Keep(ref settlementDaysMin, "settlementDaysMin", 30f);
+            Keep(ref settlementDaysMax, "settlementDaysMax", 120f);
             if (materialMoss == null || materialMoss.Length != MaterialRule.Kinds) materialMoss = (float[])MaterialRule.DefaultMoss.Clone();
             if (materialGrime == null || materialGrime.Length != MaterialRule.Kinds) materialGrime = (float[])MaterialRule.DefaultGrime.Clone();
             if (materialDust == null || materialDust.Length != MaterialRule.Kinds) materialDust = (float[])MaterialRule.DefaultDust.Clone();
             for (int kind = 1; kind < MaterialRule.Kinds; kind++)
             {
-                Scribe_Values.Look(ref materialMoss[kind], "material" + KindNames[kind] + "Moss", MaterialRule.DefaultMoss[kind]);
-                Scribe_Values.Look(ref materialGrime[kind], "material" + KindNames[kind] + "Stain", MaterialRule.DefaultGrime[kind]);
-                Scribe_Values.Look(ref materialDust[kind], "material" + KindNames[kind] + "Dust", MaterialRule.DefaultDust[kind]);
+                Keep(ref materialMoss[kind], "material" + KindNames[kind] + "Moss", MaterialRule.DefaultMoss[kind]);
+                Keep(ref materialGrime[kind], "material" + KindNames[kind] + "Stain", MaterialRule.DefaultGrime[kind]);
+                Keep(ref materialDust[kind], "material" + KindNames[kind] + "Dust", MaterialRule.DefaultDust[kind]);
             }
-            Scribe_Values.Look(ref materialRust, "materialRustingMetalRust", MaterialRule.DefaultRust);
+            Keep(ref materialRust, "materialRustingMetalRust", MaterialRule.DefaultRust);
             if (markDensity == null || markDensity.Length != MarkNames.Length) markDensity = (float[])DefaultDensity.Clone();
             if (markVivid == null || markVivid.Length != MarkNames.Length) markVivid = new[] { 1f, 1f, 1f, 1f, 1f, 1f };
             for (int mark = 0; mark < MarkNames.Length; mark++)
             {
-                Scribe_Values.Look(ref markDensity[mark], MarkNames[mark] + "Density", DefaultDensity[mark]);
-                Scribe_Values.Look(ref markVivid[mark], MarkNames[mark] + "Vivid", 1f);
+                Keep(ref markDensity[mark], MarkNames[mark] + "Density", DefaultDensity[mark]);
+                Keep(ref markVivid[mark], MarkNames[mark] + "Vivid", 1f);
             }
         }
 
@@ -192,6 +215,7 @@ namespace Weathering.Host
             floorSeams = fresh.floorSeams;
             floorOwned = fresh.floorOwned;
             floorOthers = fresh.floorOthers;
+            floorAmount = fresh.floorAmount;
             wallBands = fresh.wallBands;
             ivyStrength = fresh.ivyStrength;
             daysToFull = fresh.daysToFull;
@@ -232,6 +256,43 @@ namespace Weathering.Host
             markDensity = (float[])DefaultDensity.Clone();
             markVivid = new[] { 1f, 1f, 1f, 1f, 1f, 1f };
             ResetMaterials();
+        }
+
+        internal int Preset
+        {
+            get
+            {
+                return PresetRule.Match(new PresetValues
+                {
+                    cap = cap, ivy = ivy, ivyStrength = ivyStrength, floorOwned = floorOwned, floorOthers = floorOthers,
+                    floorAmount = floorAmount, hideFarZoom = hideFarZoom,
+                });
+            }
+            set
+            {
+                if (value < 0 || value >= PresetRule.Count) return;
+                PresetValues to = PresetRule.Of(value);
+                cap = to.cap;
+                ivy = to.ivy;
+                ivyStrength = to.ivyStrength;
+                floorOwned = to.floorOwned;
+                floorOthers = to.floorOthers;
+                floorAmount = to.floorAmount;
+                hideFarZoom = to.hideFarZoom;
+            }
+        }
+
+        internal const int FloorsFull = 0, FloorsSeams = 1, FloorsOff = 2;
+
+        internal int Floors
+        {
+            get { return !floorOwned ? FloorsOff : floorAmount < 0.75f ? FloorsSeams : FloorsFull; }
+            set
+            {
+                floorOwned = value != FloorsOff;
+                if (value == FloorsFull) floorAmount = 1f;
+                else if (value == FloorsSeams) floorAmount = FloorRule.SeamsMostly;
+            }
         }
 
         internal void ResetMaterials()
@@ -309,6 +370,7 @@ namespace Weathering.Host
                 floorSeams = floorSeams,
                 floorOwned = floorOwned,
                 floorOthers = floorOthers,
+                floorAmount = Mathf.Clamp(floorAmount, FloorRule.LeastPart, 1f),
                 wallBands = wallBands,
                 ivyStrength = Mathf.Clamp(ivyStrength, 0f, 2f),
                 daysToFull = Mathf.Clamp(daysToFull, 30f, 600f),
@@ -338,7 +400,7 @@ namespace Weathering.Host
             return enabled + "|" + moss + "|" + stain + "|" + rust + "|" + soot + "|" + mossStrength + "|" + stainStrength + "|" + rustStrength + "|" + sootStrength + "|" + dust + "|" + dustStrength
                 + "|" + daysToFull + "|" + updateDays + "|" + cap + "|" + placeOutdoor + placeIndoor + placeSpace + placeUnderground + playerOwned + looseChunks + looseBones + freshStart + "|" + settlementDaysMin + "|" + settlementDaysMax
                 + "|" + string.Join(",", markDensity) + "|" + string.Join(",", markVivid)
-                + "|" + string.Join(",", materialMoss) + "|" + string.Join(",", materialGrime) + "|" + string.Join(",", materialDust) + "|" + materialRust + "|" + dustStyle + "|" + ivy + "|" + ivyStrength + "|" + mossStyle + "|" + floorSeams + "|" + wallBands + "|" + markStyle + "|" + softMarks + "|" + outdoorSpeed + "|" + indoorSpeed + "|" + floorOwned + floorOthers;
+                + "|" + string.Join(",", materialMoss) + "|" + string.Join(",", materialGrime) + "|" + string.Join(",", materialDust) + "|" + materialRust + "|" + dustStyle + "|" + ivy + "|" + ivyStrength + "|" + mossStyle + "|" + floorSeams + "|" + wallBands + "|" + markStyle + "|" + softMarks + "|" + outdoorSpeed + "|" + indoorSpeed + "|" + floorOwned + floorOthers + "|" + floorAmount;
         }
     }
 }

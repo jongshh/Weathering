@@ -7,9 +7,9 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <AssemblyName>Weathering</AssemblyName>
     <RootNamespace>Weathering</RootNamespace>
-    <Version>1.0.8</Version>
+    <Version>1.0.9</Version>
     <AssemblyVersion>1.0.0.0</AssemblyVersion>
-    <InformationalVersion>1.0.8</InformationalVersion>
+    <InformationalVersion>1.0.9</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Deterministic>true</Deterministic>
     <DebugType>none</DebugType>
@@ -132,5 +132,6 @@
     <Reference Include="Assembly-CSharp"><HintPath>$(GameManaged)/Assembly-CSharp.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityStubs"><HintPath>$(GameManaged)/UnityStubs.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Waylith"><HintPath>$(GameManaged)/Waylith.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Brutal.Vulkan"><HintPath>$(GameManaged)/Brutal.Vulkan.dll</HintPath><Private>false</Private></Reference>
   </ItemGroup>
 </Project>

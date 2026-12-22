@@ -78,6 +78,8 @@ namespace Weathering.Render
             public Texture2D texture;
             public Material material;
             public bool written;
+            public Waylith.Rendering.GpuTextureAllocation gpu;
+            public Brutal.VulkanApi.VkFormat format;
         }
 
         internal sealed class Result
@@ -146,6 +148,8 @@ namespace Weathering.Render
         private static bool pagesRefused;
         private static bool pagesLost;
         internal static bool PagesLost { get { return pagesLost; } }
+        private static bool pagesAltered;
+        internal static bool PagesAltered { get { return pagesAltered; } }
         internal static int LostVersion;
         internal static int SentAgain;
         internal static bool PretendLost;
@@ -1103,7 +1107,7 @@ namespace Weathering.Render
             page = 0;
             x = 0;
             y = 0;
-            if (pagesRefused || pagesLost || width > PagePacker.LargestPiece || height > PagePacker.LargestPiece) return false;
+            if (pagesRefused || pagesLost || pagesAltered || width > PagePacker.LargestPiece || height > PagePacker.LargestPiece) return false;
             try
             {
                 packer.Place(width, height, out page, out x, out y);
@@ -1111,9 +1115,22 @@ namespace Weathering.Render
                     if (!MakePage()) return false;
                 Texture2D target = pages[page].texture;
                 if (!TextureFacts.TakesCopies(target)) return false;
+                if (!TextureFacts.CopiesAsIs(map, target, PagePacker.MipLevels))
+                {
+                    Waylith.Rendering.GpuTextureAllocation mapGpu = TextureFacts.GpuOf(map), pageGpu = TextureFacts.GpuOf(target);
+                    if ((object)mapGpu != null && (object)pageGpu != null
+                        && !TextureFacts.AsMade(pageGpu, TextureFacts.FormatOf(mapGpu), PagePacker.MipLevels)) pagesAltered = true;
+                    return false;
+                }
                 for (int mip = 0; mip < PagePacker.MipLevels; mip++)
                     Graphics.CopyTexture(map, 0, mip, 0, 0, width >> mip, height >> mip, target, 0, mip, x >> mip, y >> mip);
-                pages[page].written = true;
+                Page onto = pages[page];
+                if (!onto.written)
+                {
+                    onto.gpu = TextureFacts.GpuOf(target);
+                    onto.format = TextureFacts.FormatOf(onto.gpu);
+                }
+                onto.written = true;
                 return true;
             }
             catch (Exception e)
@@ -1131,8 +1148,16 @@ namespace Weathering.Render
                 Page page = pages[i];
                 if (!page.written) continue;
                 if (PretendLost || !TextureFacts.OnGpu(page.texture) || TextureFacts.UploadLost(page.texture)) return true;
+                Waylith.Rendering.GpuTextureAllocation now = TextureFacts.GpuOf(page.texture);
+                if ((object)now == (object)page.gpu) continue;
+                if (!TextureFacts.AsMade(now, page.format, PagePacker.MipLevels))
+                {
+                    pagesAltered = true;
+                    return true;
+                }
+                page.gpu = now;
             }
-            return false;
+            return pagesAltered;
         }
 
         private static void GiveUpPages()
@@ -1150,8 +1175,12 @@ namespace Weathering.Render
             OnPages = 0;
             LostVersion++;
             ReadyVersion++;
-            Log.Warning("[Weathering] The engine lost what was sent to the mod's shared texture for weathering maps (an upload that failed, as happens when graphics memory runs short). "
-                + gone.Count + " maps are made again and keep textures of their own until the game is closed (more draw calls, nothing else changes).");
+            if (pagesAltered)
+                Log.Warning("[Weathering] The mod's shared texture for weathering maps was put into another format on the GPU (as mods that compress textures to save graphics memory do), and copying onto it could lose the graphics device. "
+                    + gone.Count + " maps are made again and keep textures of their own until the game is closed (more draw calls, nothing else changes).");
+            else
+                Log.Warning("[Weathering] The engine lost what was sent to the mod's shared texture for weathering maps (an upload that failed, as happens when graphics memory runs short). "
+                    + gone.Count + " maps are made again and keep textures of their own until the game is closed (more draw calls, nothing else changes).");
         }
 
         internal static void Retire(UnityEngine.Object item)

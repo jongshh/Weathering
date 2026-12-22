@@ -42,6 +42,7 @@ namespace Weathering.Core
 
         public bool floorOwned = true;
         public bool floorOthers = true;
+        public float floorAmount = 1f;
 
         public bool wallBands;
 

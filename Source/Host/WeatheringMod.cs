@@ -18,6 +18,7 @@ namespace Weathering.Host
     internal sealed class WeatheringMod : Mod
     {
         private readonly WeatheringSettings settings;
+        private readonly bool writes;
 
         public WeatheringMod(ModContentPack content) : base(content)
         {
@@ -40,6 +41,14 @@ namespace Weathering.Host
                 Log.Warning("[Weathering] The settings could not be read, defaults are used: " + e);
             }
             if (settings == null) settings = new WeatheringSettings();
+            try
+            {
+                writes = Notices.Begin(this, settings, content);
+            }
+            catch (Exception e)
+            {
+                Log.Warning("[Weathering] Looking for the settings of before failed. They are taken as they were read: " + e);
+            }
             Tuning.Set(settings.ToTuning());
             ApiBridge.Bind();
             ApiBridge.LeaveOut(settings.excluded, settings.included, false);
@@ -76,9 +85,23 @@ namespace Weathering.Host
             {
                 if (!floorsSeen && Tuning.Current.enabled && Tuning.Current.floorSeams) PrepareFloors();
                 EffectsSwitch.Frame(map);
+                Notices.Frame();
             };
             Log.Message("[Weathering] " + VersionText() + " loaded.");
             LongEventHandler.ExecuteWhenFinished(Warm);
+            if (writes) LongEventHandler.ExecuteWhenFinished(WriteOnce);
+        }
+
+        private void WriteOnce()
+        {
+            try
+            {
+                WriteSettings();
+            }
+            catch (Exception e)
+            {
+                Log.Warning("[Weathering] The settings could not be written. They are kept until the game is closed: " + e);
+            }
         }
 
         internal static double WarmMs;
@@ -267,6 +290,11 @@ namespace Weathering.Host
         {
             string before = settings.Signature();
             SettingsWindow.Draw(inRect, settings);
+            Apply(before);
+        }
+
+        internal void Apply(string before)
+        {
             if (settings.Signature() != before)
             {
                 bool seams = Tuning.Current.enabled && Tuning.Current.floorSeams;

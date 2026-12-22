@@ -531,7 +531,8 @@ namespace Weathering.Render
                         if (floorStamps == null) floorStamps = GetSubMesh(floorMaterial);
                         Func<Map, IntVec3, int> footLaid = AgelessFloors ? null : MapFacts.FloorLaidTick;
                         int printed = 0;
-                        if (footLaid == null) printed = StampPrinter.PrintSkirt(floorStamps, building, amounts, floorSides);
+                        float footPart = Tuning.Current.floorAmount;
+                        if (footLaid == null) printed = StampPrinter.PrintSkirt(floorStamps, building, FloorRule.Part(amounts, footPart), floorSides);
                         else
                         {
                             for (int side = 0; side < 4; side++)
@@ -539,7 +540,7 @@ namespace Weathering.Render
                                 if ((floorSides & (1 << side)) == 0) continue;
                                 IntVec3 footCell = building.Position + GenAdj.CardinalDirections[side];
                                 int laid = footLaid(map, footCell);
-                                Amounts foot = Since(w, (Place)p, amounts, laid, WeatheringModel.PastAt(map, footCell), moment);
+                                Amounts foot = FloorRule.Part(Since(w, (Place)p, amounts, laid, WeatheringModel.PastAt(map, footCell), moment), footPart);
                                 if (foot.Visible) printed += StampPrinter.PrintSkirt(floorStamps, building, foot, 1 << side);
                             }
                         }
@@ -625,6 +626,7 @@ namespace Weathering.Render
             CellIndices indices = map.cellIndices;
             bool anyMarked = driver.MarkedCells.Count > 0;
             bool seams = Tuning.Current.floorSeams;
+            float floorPart = Tuning.Current.floorAmount;
             Func<TerrainDef, bool> leftOut = FloorFacts.LeftOut;
             Func<Map, IntVec3, int> floorLaid = AgelessFloors ? null : MapFacts.FloorLaidTick;
             Func<Map, IntVec3, int> bridgeLaid = AgelessFloors ? null : MapFacts.BridgeLaidTick;
@@ -688,7 +690,7 @@ namespace Weathering.Render
                         Resolve(w, at, driver, moment, forced, out from, out fromSides);
                         int bridgeTick = bridgeLaid != null ? bridgeLaid(map, cell) : -1;
                         if (from.Visible) from = Since(w, at, from, bridgeTick, WeatheringModel.PastAt(map, cell), moment);
-                        Amounts near = from.Visible ? FloorRule.Amount(from, distance) : default(Amounts);
+                        Amounts near = from.Visible ? FloorRule.Part(FloorRule.Amount(from, distance), floorPart) : default(Amounts);
                         if (near.moss > show.moss) show.moss = near.moss;
                         if (near.grime > show.grime) show.grime = near.grime;
                         if (near.dust > show.dust) show.dust = near.dust;
@@ -726,7 +728,7 @@ namespace Weathering.Render
                     {
                         int floorTick = floorLaid != null ? floorLaid(map, cell) : -1;
                         wall = Since(w, floorAt, wall, floorTick, WeatheringModel.PastAt(map, cell), moment);
-                        take = FloorRule.Amount(wall, distance);
+                        take = FloorRule.Part(FloorRule.Amount(wall, distance), floorPart);
                     }
                 }
                 take = WeatheringModel.EditedCell(map, cell, floorAt, moment.facts, take);
