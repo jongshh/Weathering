@@ -244,6 +244,12 @@ namespace Weathering.Render
             }
         }
 
+        internal void Mark(int id, Amounts amounts)
+        {
+            bool ivyStays = Tuning.Current.keepIvy;
+            Mark(id, AutoRule.Drawn(amounts, ivyStays), AutoRule.Weighed(amounts, ivyStays));
+        }
+
         internal void Mark(int id, byte most, byte due)
         {
             if (most >= Channel.MinVisible)

@@ -74,13 +74,30 @@ namespace Weathering.Model
             }
             else
             {
-                Moved moved;
-                AmountInput input = InputFor(building, place, facts, epochTick, notBefore, out moved);
-                if (sides == -2) amounts = AmountModel.Compute(input, tuning, Shifted(past, moved), AmountModel.SinceTick(input, epochTick), epochTick);
-                else amounts = Seen(building, place, given ? sides : -1, input, tuning, epochTick, moved);
+                amounts = Aged(building, place, facts, epochTick, notBefore, sides, given, past, tuning);
+                if (tuning.ivy && UnityData.IsInMainThread && MapFacts.IvyKept(building))
+                {
+                    MapFacts.ForIvy = true;
+                    try
+                    {
+                        amounts.ivy = Aged(building, place, facts, epochTick, notBefore, sides, given, past, tuning).ivy;
+                    }
+                    finally
+                    {
+                        MapFacts.ForIvy = false;
+                    }
+                }
             }
             Func<Building, Amounts, Amounts> adjust = Adjust;
             return adjust != null ? adjust(building, amounts) : amounts;
+        }
+
+        private static Amounts Aged(Building building, Place place, MapFacts facts, int epochTick, int notBefore, int sides, bool given, PlacePast past, Tuning tuning)
+        {
+            Moved moved;
+            AmountInput input = InputFor(building, place, facts, epochTick, notBefore, out moved);
+            if (sides == -2) return AmountModel.Compute(input, tuning, Shifted(past, moved), AmountModel.SinceTick(input, epochTick), epochTick);
+            return Seen(building, place, given ? sides : -1, input, tuning, epochTick, moved);
         }
 
         internal static Amounts AmountsForBridge(Map map, IntVec3 cell, Place place, MapFacts facts, int epochTick)
@@ -486,7 +503,9 @@ namespace Weathering.Model
         {
             Func<Map, IntVec3, PlacePast> pastAt = MapFacts.PastAt;
             if (pastAt == null || map == null || !cell.InBounds(map) || !UnityData.IsInMainThread) return default(PlacePast);
-            return pastAt(map, cell);
+            PlacePast past = pastAt(map, cell);
+            past.holed = Tuning.Current.ivy && Weatherable.RoomHoled(map, cell);
+            return past;
         }
 
         private static readonly IntVec3[] seenCells = new IntVec3[16];
@@ -541,7 +560,7 @@ namespace Weathering.Model
             for (int i = 0; i < cells; i++)
             {
                 PlacePast past = Shifted(PastAt(map, seenCells[i]), moved);
-                if (AmountModel.FirstChange(past, since) < 0)
+                if (AmountModel.FirstChange(past, since) < 0 && !past.holed)
                 {
                     plain = true;
                     continue;
@@ -605,6 +624,7 @@ namespace Weathering.Model
             {
                 ageDays = age,
                 ancient = ancient,
+                overgrown = ancient && !MapFacts.PlayersFromStart(building),
                 start = start,
                 shipped = shipped,
                 landedDays = landedDays,

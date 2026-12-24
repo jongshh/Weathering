@@ -432,7 +432,7 @@ namespace Weathering.Render
                         if (!forced) amounts = driver.Memory.Settle(Places.Key(building.thingIDNumber, place), moment.epoch, moment.stamp, amounts, sides, BuildingState.Health(building), out sides);
                         if (sides == 0) amounts = new Amounts(0, 0, amounts.soot, 0);
                         else amounts = WeatheringModel.Edited(building, place, moment.facts, WeatheringModel.Weathered(amounts, moment.weather, place));
-                        driver.Mark(building.thingIDNumber, amounts.Most, AutoRule.Weighed(amounts));
+                        driver.Mark(building.thingIDNumber, amounts);
                         if (!amounts.Visible) continue;
                         EmitOutline(building, amounts, driver);
                     }
@@ -452,6 +452,7 @@ namespace Weathering.Render
             Material overMaterial = bandMaterial != null ? StampPrinter.OverMaterial : null;
             bool banded = bandMaterial != null && overMaterial != null && WallBands.SootMaterial != null;
             LayerSubMesh bandMesh = null, overMesh = null, sootMesh = null;
+            bool ivyStays = Tuning.Current.keepIvy;
 
             for (int w = 0; w < walls.Count; w++)
             {
@@ -506,9 +507,10 @@ namespace Weathering.Render
                             ivied = 0;
                             continue;
                         }
-                        shows = true;
-                        if (amounts.Most > most) most = amounts.Most;
-                        byte weighed = AutoRule.Weighed(amounts);
+                        byte drawn = AutoRule.Drawn(amounts, ivyStays);
+                        if (drawn >= Channel.MinVisible) shows = true;
+                        if (drawn > most) most = drawn;
+                        byte weighed = AutoRule.Weighed(amounts, ivyStays);
                         if (weighed > due) due = weighed;
                         if (banded)
                         {
@@ -573,8 +575,9 @@ namespace Weathering.Render
                             for (int c = 0; c < 4; c++)
                             {
                                 if ((corners & (1 << c)) == 0) continue;
-                                if (bandBy[4 + c].Most > most) most = bandBy[4 + c].Most;
-                                byte weighed = AutoRule.Weighed(bandBy[4 + c]);
+                                byte drawn = AutoRule.Drawn(bandBy[4 + c], ivyStays);
+                                if (drawn > most) most = drawn;
+                                byte weighed = AutoRule.Weighed(bandBy[4 + c], ivyStays);
                                 if (weighed > due) due = weighed;
                             }
                         }
@@ -611,7 +614,7 @@ namespace Weathering.Render
                 bandQuads += printed;
                 slantQuads += printed;
                 Building owner = walls[edge.owner];
-                if (printed > 0 && own.Contains(owner.Position)) driver.MarkMore(owner.thingIDNumber, amounts.Most, AutoRule.Weighed(amounts));
+                if (printed > 0 && own.Contains(owner.Position)) driver.MarkMore(owner.thingIDNumber, AutoRule.Drawn(amounts, ivyStays), AutoRule.Weighed(amounts, ivyStays));
             }
 
             lap = Meter.Lap(Meter.PartWalls, lap);
@@ -912,7 +915,17 @@ namespace Weathering.Render
 
         private static Amounts Since(int w, Place place, Amounts shown, int laid, PlacePast past, MapDrawLayer_WeatheringDriver.Moment moment)
         {
-            if (laid < 0 && past.count == 0) return shown;
+            if (laid < 0 && past.count == 0)
+            {
+                if (shown.ivy == 0 || past.holed || Places.Outdoors(place) || WeatheringModel.Forced.HasValue) return shown;
+                var shut = new LentKey { slotDay = ((long)(w * Places.Count + (int)place) << 32) | uint.MaxValue, past = past };
+                Amounts lent;
+                if (sinceAmounts.TryGetValue(shut, out lent)) return lent;
+                byte left = WeatheringModel.AmountsFor(walls[w], place, moment.facts, moment.epochTick, -1, past).ivy;
+                if (left < shown.ivy) shown.ivy = left;
+                sinceAmounts[shut] = shown;
+                return shown;
+            }
             int day = laid >= 0 ? (int)(((long)laid + Schedule.TicksPerDay - 1) / Schedule.TicksPerDay) : -1;
             var key = new LentKey { slotDay = ((long)(w * Places.Count + (int)place) << 32) | (uint)day, past = past };
             Amounts capped;
@@ -1380,7 +1393,7 @@ namespace Weathering.Render
                     float area = new Vector2(b.x - a.x, b.z - a.z).magnitude * new Vector2(c.x - b.x, c.z - b.z).magnitude;
                     if (!(area > 0.01f)) continue;
                     float pixelsPerCell = Mathf.Sqrt(picture.width * (float)picture.height / area);
-                    MapCache.Entry entry = MapCache.GetPacked(picture, AtlasLayout.Single, pixelsPerCell);
+                    MapCache.Entry entry = MapCache.GetPacked(picture, AtlasLayout.Single, pixelsPerCell, OverlayMaterials.IsRimOnly(building.def));
                     if (entry.state != MapCache.State.Ready)
                     {
                         if (entry.state != MapCache.State.Failed) waiting = true;
@@ -1504,7 +1517,7 @@ namespace Weathering.Render
             float pixelsPerCell = linked
                 ? layout.content * source.width
                 : Mathf.Sqrt(source.width * (float)source.height / Mathf.Max(0.01f, drawSize.x * drawSize.y));
-            MapCache.Entry entry = MapCache.GetPacked(source, layout, pixelsPerCell);
+            MapCache.Entry entry = MapCache.GetPacked(source, layout, pixelsPerCell, OverlayMaterials.IsRimOnly(building.def));
             if (entry.state != MapCache.State.Ready)
             {
                 if (entry.state != MapCache.State.Failed) waiting = true;

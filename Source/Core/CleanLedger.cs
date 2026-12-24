@@ -22,6 +22,11 @@ namespace Weathering.Core
             restoredAt.Remove(id);
         }
 
+        internal bool Has(int id)
+        {
+            return restoredAt.ContainsKey(id);
+        }
+
         internal int TickOf(int id)
         {
             int tick;

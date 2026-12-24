@@ -75,7 +75,9 @@ namespace Weathering.Sources
                 if (pocket)
                 {
                     PocketClimate pocketClimate;
-                    if (ReadPocket(made, map.Biome, out pocketClimate))
+                    float above, aboveDry;
+                    WetnessAbove(map, out above, out aboveDry);
+                    if (ReadPocket(made, map.Biome, above, out pocketClimate))
                     {
                         airless = pocketClimate.airless;
                         wetness = pocketClimate.wetness;
@@ -87,6 +89,8 @@ namespace Weathering.Sources
                         chill = pocketClimate.chill;
                         season = pocketClimate.season;
                     }
+                    else wetness = Climate.PocketWet(above);
+                    if (!airless) dryGround = aboveDry;
                 }
                 tile = pocket ? null : map.TileInfo;
                 if (tile != null)
@@ -135,13 +139,36 @@ namespace Weathering.Sources
             return facts;
         }
 
+        internal static void WetnessAbove(Map map, out float wetness, out float dryGround)
+        {
+            wetness = -1f;
+            dryGround = 0f;
+            Map above = map;
+            for (int deep = 0; deep < 4 && above != null && above.IsPocketMap; deep++)
+            {
+                PocketMapParent parent = above.PocketMapParent;
+                above = parent != null ? parent.sourceMap : null;
+            }
+            if (above == null || above.IsPocketMap) return;
+            BiomeDef biome = above.Biome;
+            if (biome != null && biome.inVacuum)
+            {
+                wetness = 0f;
+                return;
+            }
+            Tile tile = above.TileInfo;
+            if (tile == null) return;
+            wetness = Climate.Wetness(tile.rainfall, tile.swampiness);
+            if (BiomeFacts.Sandy(biome)) dryGround = wetness - Climate.GroundWetness(tile.rainfall, tile.swampiness, true);
+        }
+
         internal struct PocketClimate
         {
             public bool airless;
             public float temperature, wetness, warmth, yearWarmth, dryness, heat, winter, chill, season;
         }
 
-        internal static bool ReadPocket(MapGeneratorDef made, BiomeDef biome, out PocketClimate climate)
+        internal static bool ReadPocket(MapGeneratorDef made, BiomeDef biome, float above, out PocketClimate climate)
         {
             climate = default(PocketClimate);
             if (biome != null && biome.inVacuum)
@@ -153,7 +180,7 @@ namespace Weathering.Sources
             if (pocket == null || float.IsNaN(pocket.temperature)) return false;
             float t = pocket.temperature;
             climate.temperature = t;
-            Climate.Pocket(t, out climate.wetness, out climate.warmth, out climate.dryness, out climate.heat, out climate.winter);
+            Climate.Pocket(t, above, out climate.wetness, out climate.warmth, out climate.dryness, out climate.heat, out climate.winter);
             climate.yearWarmth = Climate.Warmth(t);
             climate.chill = Climate.Chill(t);
             climate.season = t;
@@ -178,6 +205,29 @@ namespace Weathering.Sources
 
         internal static Func<Building, int> RestoredTick;
 
+        internal const int NotKept = int.MinValue;
+        internal static Func<Building, int> IvyRestoredTick;
+
+        internal static bool ForIvy;
+
+        internal static bool IvyKept(Building building)
+        {
+            Func<Building, int> kept = IvyRestoredTick;
+            return kept != null && kept(building) != NotKept;
+        }
+
+        private static int RestoredAt(Building building)
+        {
+            if (ForIvy)
+            {
+                Func<Building, int> kept = IvyRestoredTick;
+                int at = kept != null ? kept(building) : NotKept;
+                if (at != NotKept) return at;
+            }
+            Func<Building, int> restored = RestoredTick;
+            return restored != null ? restored(building) : -1;
+        }
+
         internal static Func<Map, int> GeneratedUpTo;
 
         internal static Func<Map, IntVec3, PlacePast> PastAt;
@@ -195,8 +245,7 @@ namespace Weathering.Sources
             Func<Building, int> landed = ShipLanded;
             int at = landed != null ? landed(building) : ShipLedger.None;
             if (at == ShipLedger.None) return ShipLedger.None;
-            Func<Building, int> restored = RestoredTick;
-            return restored != null ? CleanLedger.Later(at, restored(building)) : at;
+            return CleanLedger.Later(at, RestoredAt(building));
         }
 
         internal static bool CameByShip(Building building)
@@ -240,9 +289,7 @@ namespace Weathering.Sources
                     }
                 }
             }
-            Func<Building, int> restored = RestoredTick;
-            if (restored != null) tick = CleanLedger.Later(tick, restored(building));
-            return tick;
+            return CleanLedger.Later(tick, RestoredAt(building));
         }
 
         internal bool LooseWithMap(Thing thing, int tick)
@@ -266,22 +313,26 @@ namespace Weathering.Sources
             if (!PlacedWithMap(building, tick)) return false;
             float share = AgeRule.StartShare(Tuning.Current.freshStart, startDegree);
             if (share >= 1f) return true;
-            Faction owner = building.Faction;
             bool shipped = CameByShip(building);
-            Func<Building, int> noted = OwnedAtStart;
-            bool mine = AgeRule.OwnedAtStart(noted != null ? noted(building) : -1, owner != null && owner.IsPlayer);
-            if (!AgeRule.FreshStart(true, mine, true, shipped, generationTick, PlacedWithMapWindow)) return true;
+            if (!AgeRule.FreshStart(true, PlayersFromStart(building), true, shipped, generationTick, PlacedWithMapWindow)) return true;
             tick = AgeRule.FreshTick(shipped, generationTick);
             start = share;
             return false;
+        }
+
+        internal static bool PlayersFromStart(Building building)
+        {
+            Faction owner = building.Faction;
+            if (owner == null || !owner.IsPlayer) return false;
+            Func<Building, int> noted = OwnedAtStart;
+            return AgeRule.OwnedAtStart(noted != null ? noted(building) : -1, true);
         }
 
         internal bool PlacedWithMap(Building building, int spawnTick)
         {
             if (CameByShip(building)) return ShipLedger.IsAncient(spawnTick);
             if (spawnTick > generationTick + PlacedWithMapWindow) return false;
-            Func<Building, int> restored = RestoredTick;
-            if (restored != null && CleanLedger.CountsFromRestore(spawnTick, restored(building))) return false;
+            if (CleanLedger.CountsFromRestore(spawnTick, RestoredAt(building))) return false;
             if (generatedUpTo < 0)
             {
                 Func<Map, int> noted = GeneratedUpTo;

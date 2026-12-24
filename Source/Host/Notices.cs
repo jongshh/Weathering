@@ -76,6 +76,7 @@ namespace Weathering.Host
             update = false;
             Find.WindowStack.TryRemove(typeof(NoticeWindow), false);
             Find.WindowStack.Add(new NoticeWindow(mod, settings));
+            Seen();
         }
 
         internal static void Seen()

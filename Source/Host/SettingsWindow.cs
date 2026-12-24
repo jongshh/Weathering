@@ -194,6 +194,7 @@ namespace Weathering.Host
             if (s.restoreOrder)
             {
                 Check(box, "WX_RestoreGizmo", ref s.restoreGizmo, 1);
+                Check(box, "WX_KeepIvy", ref s.keepIvy, 1);
                 s.autoRestore = Choice(box, "WX_AutoRestore", s.autoRestore, AutoKeys, 1);
                 if (s.autoRestore != global::Weathering.Upkeep.AutoRestore.Off)
                 {
@@ -238,6 +239,8 @@ namespace Weathering.Host
             Check(box, "WX_EffectClean", ref s.effectClean);
             Restart(box, s.effectClean, EffectTuning.clean);
             if (s.effectClean) s.effectCleanStrength = Slider(box, "WX_EffectStrength", s.effectCleanStrength, 0f, 2f, 0.1f, Percent(s.effectCleanStrength), 1);
+            if (s.effectBench || s.effectBeauty || s.effectClean || s.effectDoor)
+                s.effectStart = Slider(box, "WX_EffectStart", Mathf.Clamp(s.effectStart, 0f, EffectRule.MostStart), 0f, EffectRule.MostStart, 0.05f, Percent(s.effectStart));
             End(list, box, 5);
 
             box = Begin(list, 6, "WX_SectionEffectDoor");

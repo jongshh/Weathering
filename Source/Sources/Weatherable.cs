@@ -141,28 +141,50 @@ namespace Weathering.Sources
             if (map == null || !cell.InBounds(map)) return (byte)Place.Sky;
             if ((map.linkGrid.LinkFlagsAt(cell) & (LinkFlags.Wall | LinkFlags.Rock)) != 0) return CellStates.Covered;
             if (!map.roofGrid.Roofed(cell)) return (byte)Place.Sky;
-            if (!RoomShutIn(map, cell)) return (byte)Place.Porch;
-            return (byte)(IsSoil(map.terrainGrid.TerrainAt(cell)) ? Place.IndoorSoil : Place.Indoor);
+            bool holed;
+            if (!RoomShutIn(map, cell, out holed)) return (byte)Place.Porch;
+            return CellStates.Of(IsSoil(map.terrainGrid.TerrainAt(cell)) ? Place.IndoorSoil : Place.Indoor, holed);
+        }
+
+        internal static bool RoomHoled(Map map, IntVec3 cell)
+        {
+            if (ShutInOverride.HasValue || map == null || !cell.InBounds(map) || !map.roofGrid.Roofed(cell)) return false;
+            bool holed;
+            return RoomShutIn(map, cell, out holed) && holed;
         }
 
         private static bool RoomShutIn(Map map, IntVec3 cell)
         {
+            bool holed;
+            return RoomShutIn(map, cell, out holed);
+        }
+
+        private static bool RoomShutIn(Map map, IntVec3 cell, out bool holed)
+        {
+            holed = false;
             if (roomsFailed) return true;
             try
             {
                 Room room = cell.GetRoom(map);
-                if (room != null) return !room.PsychologicallyOutdoors;
-                bool any = false;
+                if (room != null)
+                {
+                    if (room.PsychologicallyOutdoors) return false;
+                    holed = room.OpenRoofCount > 0;
+                    return true;
+                }
+                bool any = false, shut = false;
                 for (int i = 0; i < 4; i++)
                 {
                     IntVec3 next = cell + GenAdj.CardinalDirections[i];
                     if (!next.InBounds(map)) continue;
                     Room beside = next.GetRoom(map);
                     if (beside == null) continue;
-                    if (!beside.PsychologicallyOutdoors) return true;
                     any = true;
+                    if (beside.PsychologicallyOutdoors) continue;
+                    shut = true;
+                    if (beside.OpenRoofCount > 0) holed = true;
                 }
-                return !any;
+                return shut || !any;
             }
             catch (Exception e)
             {

@@ -18,6 +18,18 @@ namespace Weathering.Core
             return most;
         }
 
+        internal static byte Weighed(Amounts amounts, bool ivyStays)
+        {
+            if (ivyStays) amounts.ivy = 0;
+            return Weighed(amounts);
+        }
+
+        internal static byte Drawn(Amounts amounts, bool ivyStays)
+        {
+            if (ivyStays) amounts.ivy = 0;
+            return amounts.Most;
+        }
+
         internal static bool Due(Amounts amounts, float threshold)
         {
             return Due(Weighed(amounts), threshold);

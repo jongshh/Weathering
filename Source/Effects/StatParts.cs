@@ -22,6 +22,11 @@ namespace Weathering.Effects
 
         protected abstract float Apply(float value, Amounts amounts, Building building);
 
+        protected static float Share(byte amount)
+        {
+            return EffectRule.Started(amount / 255f, EffectTuning.start);
+        }
+
         protected static bool IsWall(Building building)
         {
             return Weatherable.KindOf(building.def) == Weatherable.Kind.Wall;
@@ -86,7 +91,7 @@ namespace Weathering.Effects
 
         protected override float Apply(float value, Amounts amounts, Building building)
         {
-            return amounts.rust == 0 ? value : value * EffectRule.Speed(amounts.rust / 255f, EffectRule.BenchLoss, EffectTuning.benchStrength);
+            return amounts.rust == 0 ? value : value * EffectRule.Speed(Share(amounts.rust), EffectRule.BenchLoss, EffectTuning.benchStrength);
         }
     }
 
@@ -96,7 +101,7 @@ namespace Weathering.Effects
 
         protected override float Apply(float value, Amounts amounts, Building building)
         {
-            return amounts.rust == 0 ? value : value * EffectRule.Speed(amounts.rust / 255f, EffectRule.DoorLoss, EffectTuning.doorStrength);
+            return amounts.rust == 0 ? value : value * EffectRule.Speed(Share(amounts.rust), EffectRule.DoorLoss, EffectTuning.doorStrength);
         }
     }
 
@@ -109,9 +114,9 @@ namespace Weathering.Effects
             if (amounts.moss == 0 && amounts.ivy == 0 && amounts.grime == 0 && amounts.rust == 0) return value;
             float strength = EffectRule.ForWall(EffectTuning.beautyStrength, IsWall(building));
             if (EffectTuning.ivyBeauty)
-                return EffectRule.IvyBeauty(EffectRule.Beauty(value, EffectRule.Worn(amounts.moss / 255f, amounts.grime / 255f, amounts.rust / 255f), strength),
+                return EffectRule.IvyBeauty(EffectRule.Beauty(value, EffectRule.Worn(Share(amounts.moss), Share(amounts.grime), Share(amounts.rust)), strength),
                     amounts.ivy / 255f, strength);
-            return EffectRule.Beauty(value, EffectRule.Worn(Math.Max(amounts.moss, amounts.ivy) / 255f, amounts.grime / 255f, amounts.rust / 255f), strength);
+            return EffectRule.Beauty(value, EffectRule.Worn(Share(Math.Max(amounts.moss, amounts.ivy)), Share(amounts.grime), Share(amounts.rust)), strength);
         }
     }
 
@@ -122,7 +127,7 @@ namespace Weathering.Effects
         protected override float Apply(float value, Amounts amounts, Building building)
         {
             if (amounts.moss == 0 && amounts.ivy == 0 && amounts.grime == 0) return value;
-            return EffectRule.Cleanliness(value, EffectRule.Dirt(Math.Max(amounts.moss, amounts.ivy) / 255f, amounts.grime / 255f),
+            return EffectRule.Cleanliness(value, EffectRule.Dirt(Share(Math.Max(amounts.moss, amounts.ivy)), Share(amounts.grime)),
                 EffectRule.ForWall(EffectTuning.cleanStrength, IsWall(building)));
         }
     }

@@ -61,6 +61,8 @@ namespace Weathering.Host
         public bool effectBench, effectDoor, effectBeauty, effectClean;
         public float effectBenchStrength = 1f, effectDoorStrength = 1f, effectBeautyStrength = 1f, effectCleanStrength = 1f;
         public bool effectIvyBeauty = true;
+        public float effectStart;
+        public bool keepIvy;
         public bool rimTalkContext = true;
         public float settlementDaysMin = 30f;
         public float settlementDaysMax = 120f;
@@ -170,6 +172,8 @@ namespace Weathering.Host
             Keep(ref effectDoorStrength, "effectDoorStrength", 1f);
             Keep(ref effectBeautyStrength, "effectBeautyStrength", 1f);
             Keep(ref effectIvyBeauty, "effectIvyBeauty", true);
+            Keep(ref effectStart, "effectStart", 0f);
+            Keep(ref keepIvy, "keepIvy", false);
             Keep(ref effectCleanStrength, "effectCleanStrength", 1f);
             Keep(ref rimTalkContext, "rimTalkContext", true);
             Keep(ref settlementDaysMin, "settlementDaysMin", 30f);
@@ -249,6 +253,8 @@ namespace Weathering.Host
             effectDoorStrength = fresh.effectDoorStrength;
             effectBeautyStrength = fresh.effectBeautyStrength;
             effectIvyBeauty = fresh.effectIvyBeauty;
+            effectStart = fresh.effectStart;
+            keepIvy = fresh.keepIvy;
             effectCleanStrength = fresh.effectCleanStrength;
             rimTalkContext = fresh.rimTalkContext;
             settlementDaysMin = fresh.settlementDaysMin;
@@ -366,6 +372,7 @@ namespace Weathering.Host
                 markStyle = markStyle >= 0 && markStyle < Tuning.MarkStyles ? markStyle : 1,
                 softStyle = softMarks ? 1 : 0,
                 ivy = ivy,
+                keepIvy = keepIvy,
                 mossStyle = mossStyle >= 0 && mossStyle < Tuning.MossStyles ? mossStyle : 1,
                 floorSeams = floorSeams,
                 floorOwned = floorOwned,
@@ -400,7 +407,7 @@ namespace Weathering.Host
             return enabled + "|" + moss + "|" + stain + "|" + rust + "|" + soot + "|" + mossStrength + "|" + stainStrength + "|" + rustStrength + "|" + sootStrength + "|" + dust + "|" + dustStrength
                 + "|" + daysToFull + "|" + updateDays + "|" + cap + "|" + placeOutdoor + placeIndoor + placeSpace + placeUnderground + playerOwned + looseChunks + looseBones + freshStart + "|" + settlementDaysMin + "|" + settlementDaysMax
                 + "|" + string.Join(",", markDensity) + "|" + string.Join(",", markVivid)
-                + "|" + string.Join(",", materialMoss) + "|" + string.Join(",", materialGrime) + "|" + string.Join(",", materialDust) + "|" + materialRust + "|" + dustStyle + "|" + ivy + "|" + ivyStrength + "|" + mossStyle + "|" + floorSeams + "|" + wallBands + "|" + markStyle + "|" + softMarks + "|" + outdoorSpeed + "|" + indoorSpeed + "|" + floorOwned + floorOthers + "|" + floorAmount;
+                + "|" + string.Join(",", materialMoss) + "|" + string.Join(",", materialGrime) + "|" + string.Join(",", materialDust) + "|" + materialRust + "|" + dustStyle + "|" + ivy + "|" + ivyStrength + "|" + mossStyle + "|" + floorSeams + "|" + wallBands + "|" + markStyle + "|" + softMarks + "|" + outdoorSpeed + "|" + indoorSpeed + "|" + floorOwned + floorOthers + "|" + floorAmount + "|" + keepIvy;
         }
     }
 }

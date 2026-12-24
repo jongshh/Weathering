@@ -14,6 +14,7 @@ namespace Weathering.Upkeep
     internal sealed class MapComponent_WeatheringUpkeep : MapComponent
     {
         private readonly CleanLedger ledger = new CleanLedger();
+        private readonly CleanLedger ivyKept = new CleanLedger();
         private readonly ShipLedger ship = new ShipLedger();
         private readonly CleanLedger bridges = new CleanLedger();
         private readonly FloorAges floors = new FloorAges();
@@ -26,7 +27,7 @@ namespace Weathering.Upkeep
         private RestoreZone zone;
         private int autoCursor;
         private readonly AutoOrders autoOrders = new AutoOrders();
-        private Dictionary<int, int> saved, savedOrigins, savedLandings, savedBridges, savedChunks, savedStripped;
+        private Dictionary<int, int> saved, savedIvyKept, savedOrigins, savedLandings, savedBridges, savedChunks, savedStripped;
         private readonly CleanLedger chunkCells = new CleanLedger();
         private readonly Dictionary<int, long> chunkKnown = new Dictionary<int, long>();
         private bool chunksBound, generatedHere;
@@ -91,6 +92,7 @@ namespace Weathering.Upkeep
             MapComponent_WeatheringUpkeep component = For(map);
             if (component == null) return default(PlacePast);
             int index = map.cellIndices.CellToIndex(cell);
+            component.RoomsMayHaveChanged();
             if (component.pasts.Unsettled)
             {
                 component.pasts.Size(map.cellIndices.NumGridCells);
@@ -105,11 +107,39 @@ namespace Weathering.Upkeep
             pasts.Unsettled = true;
         }
 
+        private int roomsSeen = -1;
+
+        private void RoomsMayHaveChanged()
+        {
+            int rooms = map.regionGrid.AllRooms.Count;
+            if (rooms == roomsSeen) return;
+            roomsSeen = rooms;
+            PlacesMayChange();
+        }
+
+        internal void LookBeforeSaving()
+        {
+            try
+            {
+                RoomsMayHaveChanged();
+                if (!pasts.Unsettled) return;
+                CellIndices indices = map.cellIndices;
+                int size = indices.NumGridCells, now = Find.TickManager.TicksGame;
+                pasts.Size(size);
+                for (int i = 0; i < size; i++) pasts.Look(i, Weatherable.StateOf(map, indices.IndexToCell(i)), now);
+            }
+            catch (Exception e)
+            {
+                Log.ErrorOnce("[Weathering] Looking at what the cells of a map are before saving failed. The last change of a room may not be in this save: " + e, 0x57580913);
+            }
+        }
+
         internal void LookAtPlaces()
         {
             int size = map.cellIndices.NumGridCells;
             if (size <= 0) return;
             pasts.Size(size);
+            RoomsMayHaveChanged();
             int now = Find.TickManager.TicksGame;
             if (!pasts.Unsettled)
             {
@@ -154,6 +184,28 @@ namespace Weathering.Upkeep
         internal int PastCount
         {
             get { return pasts.Count; }
+        }
+
+        internal PlacePast PastHeld(IntVec3 cell)
+        {
+            return pasts.Count > 0 ? pasts.Of(map.cellIndices.CellToIndex(cell)) : default(PlacePast);
+        }
+
+        internal void PlacesUnsettledNow() { PlacesMayChange(); }
+
+        internal void Listen(bool on)
+        {
+            map.events.BuildingDespawned -= OnDespawned;
+            map.events.BuildingSpawned -= OnSpawned;
+            if (!on) return;
+            map.events.BuildingDespawned += OnDespawned;
+            map.events.BuildingSpawned += OnSpawned;
+        }
+
+        internal void HoldIvy(Building building, bool on)
+        {
+            if (on) ivyKept.Set(building.thingIDNumber, ledger.TickOf(building.thingIDNumber));
+            else ivyKept.Remove(building.thingIDNumber);
         }
 
         internal void PutPast(IntVec3 cell, PlacePast past)
@@ -628,12 +680,27 @@ namespace Weathering.Upkeep
             return component != null ? component.ledger.TickOf(building.thingIDNumber) : -1;
         }
 
+        internal static int IvyRestoredTick(Building building)
+        {
+            MapComponent_WeatheringUpkeep component = For(building.Map);
+            if (component == null || component.ivyKept.Count == 0 || !component.ivyKept.Has(building.thingIDNumber)) return MapFacts.NotKept;
+            return component.ivyKept.TickOf(building.thingIDNumber);
+        }
+
+        internal int IvyKeptCount
+        {
+            get { return ivyKept.Count; }
+        }
+
         internal static Action<Building> Restored;
         internal static Action<Map> EachFrame;
 
         internal void Restore(Building building)
         {
-            ledger.Set(building.thingIDNumber, Find.TickManager.TicksGame);
+            int id = building.thingIDNumber;
+            if (!Tuning.Current.keepIvy) ivyKept.Remove(id);
+            else if (!ivyKept.Has(id)) ivyKept.Set(id, ledger.TickOf(id));
+            ledger.Set(id, Find.TickManager.TicksGame);
             Edits.ForgetThing(map, building.thingIDNumber);
             autoOrders.Remove(building);
             autoOrders.Forget(building);
@@ -689,6 +756,7 @@ namespace Weathering.Upkeep
                 if (building == null || !building.Spawned) continue;
                 if (ownedOnly && Weatherable.OwnerOf(building) != Owner.Player) continue;
                 ledger.Set(building.thingIDNumber, now);
+                ivyKept.Remove(building.thingIDNumber);
                 Edits.ForgetThing(map, building.thingIDNumber);
                 count++;
             }
@@ -909,6 +977,8 @@ namespace Weathering.Upkeep
                 List<Thing> buildings = map.listerThings.ThingsInGroup(ThingRequestGroup.BuildingArtificial);
                 for (int i = 0; i < buildings.Count; i++) alive.Add(buildings[i].thingIDNumber);
                 saved = ledger.ToSave(alive);
+                savedIvyKept = ivyKept.Count > 0 ? ivyKept.ToSave(alive) : null;
+                if (savedIvyKept != null && savedIvyKept.Count == 0) savedIvyKept = null;
                 ship.ToSave(alive, out savedOrigins, out savedLandings);
                 HashSet<int> lying = null;
                 if (bridges.Count > 0)
@@ -928,6 +998,7 @@ namespace Weathering.Upkeep
                     TerrainGrid terrains = map.terrainGrid;
                     savedFloors = floors.ToBytes(i => LaidFloor(terrains.TerrainAt(i)));
                 }
+                LookBeforeSaving();
                 savedPasts = pasts.ToBytes();
                 savedChunks = null;
                 savedStripped = null;
@@ -955,6 +1026,7 @@ namespace Weathering.Upkeep
                 }
             }
             Scribe_Collections.Look(ref saved, "restoredAt", LookMode.Value, LookMode.Value);
+            if (Scribe.mode != LoadSaveMode.Saving || savedIvyKept != null) Scribe_Collections.Look(ref savedIvyKept, "ivyKept", LookMode.Value, LookMode.Value);
             Scribe_Collections.Look(ref savedOrigins, "shipOrigin", LookMode.Value, LookMode.Value);
             Scribe_Collections.Look(ref savedLandings, "shipLanded", LookMode.Value, LookMode.Value);
             Scribe_Collections.Look(ref savedBridges, "bridgeLaid", LookMode.Value, LookMode.Value);
@@ -980,6 +1052,7 @@ namespace Weathering.Upkeep
             if (Scribe.mode == LoadSaveMode.PostLoadInit)
             {
                 ledger.Replace(saved);
+                ivyKept.Replace(savedIvyKept);
                 ship.Replace(savedOrigins, savedLandings);
                 bridges.Replace(savedBridges);
                 chunkCells.Replace(savedChunks);
@@ -990,6 +1063,7 @@ namespace Weathering.Upkeep
             if (Scribe.mode == LoadSaveMode.Saving || Scribe.mode == LoadSaveMode.PostLoadInit)
             {
                 saved = null;
+                savedIvyKept = null;
                 savedOrigins = null;
                 savedLandings = null;
                 savedBridges = null;

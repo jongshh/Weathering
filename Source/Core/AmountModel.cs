@@ -6,11 +6,13 @@ namespace Weathering.Core
     {
         public float ageDays;
         public bool ancient;
+        public bool overgrown;
         public float start;
         public bool shipped;
         public float landedDays;
         public Owner owner;
         public Place place;
+        public bool holed;
         public float wetness;
         public float warmth;
         public float dryness;
@@ -32,8 +34,9 @@ namespace Weathering.Core
     internal static class AmountModel
     {
         internal const float Variation = 0.25f;
-        internal const float IndoorSoilMoss = 0.5f;
         internal const float PorchMoss = 0.6f;
+        internal const float ShutInMoss = 0.5f;
+        internal const float RemnantMoss = 0.3f;
         internal const float IndoorStain = 0.25f;
         internal const float FactionSkyStainCap = 0.25f;
         internal const float FactionIndoorStainCap = 0.05f;
@@ -53,28 +56,25 @@ namespace Weathering.Core
             return place == Place.Sky ? FactionSkyGrowthCap : FactionIndoorGrowthCap;
         }
 
-        internal static float MossRate(Owner owner, Place place)
+        internal static float MossRate(Place place)
         {
-            if (owner == Owner.Ruin || place == Place.Sky) return 1f;
             if (place == Place.Porch) return PorchMoss;
-            return place == Place.IndoorSoil ? IndoorSoilMoss : 0f;
+            return place == Place.Indoor ? 0f : 1f;
         }
 
-        internal static float StainRate(Owner owner, Place place)
+        internal static float MossShare(Place place)
         {
-            return owner == Owner.Ruin || Places.Outdoors(place) ? 1f : IndoorStain;
+            return place == Place.IndoorSoil ? ShutInMoss : 1f;
         }
 
-        internal static float DustRate(Owner owner, Place place)
+        internal static float StainRate(Place place)
         {
-            return owner == Owner.Ruin || Places.Outdoors(place) ? 1f : 0f;
+            return Places.Outdoors(place) ? 1f : IndoorStain;
         }
 
-        internal const float RuinIndoorGrowth = 0.5f;
-
-        internal static float GrowthShare(Owner owner, Place place)
+        internal static float DustRate(Place place)
         {
-            return owner == Owner.Ruin && !Places.Outdoors(place) ? RuinIndoorGrowth : 1f;
+            return Places.Outdoors(place) ? 1f : 0f;
         }
 
         internal static float SettlementDays(float unit, Tuning tuning)
@@ -92,6 +92,24 @@ namespace Weathering.Core
         }
 
         internal const float IvyPart = 0.5f;
+
+        internal const float RoofedIvy = 0.6f;
+
+        internal static float IvyLight(Place place, bool holed)
+        {
+            if (place == Place.Sky) return 1f;
+            return place == Place.Porch || holed ? RoofedIvy : 0f;
+        }
+
+        internal const float RemnantIvy = 0.3f;
+
+        internal static float IvyCeiling(Owner owner, Place place)
+        {
+            if (owner != Owner.Faction) return 1f;
+            return Places.Outdoors(place) ? FactionSkyGrowthCap : FactionIndoorGrowthCap;
+        }
+
+        internal const float UndergroundMoss = 0.5f;
 
         internal static float PlaceSpeed(Place place, Tuning tuning)
         {
@@ -112,7 +130,7 @@ namespace Weathering.Core
 
         internal struct Bases
         {
-            public float moss, grime, rust, dust;
+            public float moss, grime, rust, dust, ivy;
         }
 
         private static Bases BasesOf(AmountInput input, Tuning tuning, float cap)
@@ -135,8 +153,15 @@ namespace Weathering.Core
             MaterialRule.Split(input.rustFactor, out rustSpeed, out rustShare);
             MaterialRule.Split(input.material ? input.dustFactor : 1f, out dustSpeed, out dustShare);
             float placeSpeed = PlaceSpeed(input.place, tuning);
-            float mossBasis = Basis(growing, tuning, MossRate(input.owner, input.place) * mossSpeed * placeSpeed, scale, growthCeiling);
-            float stainRate = StainRate(input.owner, input.place) * placeSpeed;
+            bool remnant = growing.ancient && growing.overgrown;
+            float mossRate = MossRate(input.place), mossPart = MossShare(input.place);
+            if (mossRate <= 0f && remnant)
+            {
+                mossRate = 1f;
+                mossPart = RemnantMoss;
+            }
+            float mossBasis = mossPart * Basis(growing, tuning, mossRate * mossSpeed * placeSpeed, scale, growthCeiling);
+            float stainRate = StainRate(input.place) * placeSpeed;
             float grimeBasis = Basis(input, tuning, stainRate * grimeSpeed, scale, stainCeiling);
             AmountInput rusting = input;
             bool rustless = false;
@@ -153,12 +178,12 @@ namespace Weathering.Core
                 }
             }
             float rustBasis = rustShare > 0f && !rustless ? Basis(rusting, tuning, stainRate * rustSpeed, scale, stainCeiling) : 0f;
-            float dustBasis = Basis(growing, tuning, DustRate(input.owner, input.place) * dustSpeed * placeSpeed, scale, growthCeiling);
-            float growthShare = GrowthShare(input.owner, input.place);
-            mossBasis *= growthShare;
-            dustBasis *= growthShare;
+            float dustBasis = Basis(growing, tuning, DustRate(input.place) * dustSpeed * placeSpeed, scale, growthCeiling);
+            float light = IvyLight(input.place, input.holed);
+            if (light <= 0f && remnant) light = RemnantIvy;
+            float ivyBasis = light > 0f ? light * Basis(growing, tuning, mossSpeed * placeSpeed, scale, IvyCeiling(input.owner, input.place)) : 0f;
 
-            return new Bases { moss = mossBasis, grime = grimeBasis, rust = rustBasis, dust = dustBasis };
+            return new Bases { moss = mossBasis, grime = grimeBasis, rust = rustBasis, dust = dustBasis, ivy = ivyBasis };
         }
 
         private static Amounts Finish(AmountInput input, Tuning tuning, Bases bases)
@@ -173,16 +198,18 @@ namespace Weathering.Core
             float mossBasis = bases.moss, grimeBasis = bases.grime, rustBasis = bases.rust, dustBasis = bases.dust;
 
             float held = Clamp01(wet - (input.dryGround > 0f ? input.dryGround : 0f));
-            float moss = tuning.moss ? mossBasis * held * Clamp01(input.warmth) * mossShare * intact * tuning.mossStrength : 0f;
+            float dark = input.underground ? UndergroundMoss : 1f;
+            float moss = tuning.moss ? mossBasis * dark * held * Clamp01(input.warmth) * mossShare * intact * tuning.mossStrength : 0f;
             float grime = tuning.grime ? grimeBasis * (0.5f + 0.5f * wet) * grimeShare * tuning.grimeStrength : 0f;
             float rust = tuning.rust ? rustBasis * (0.4f + 0.6f * wet) * rustShare * intact * tuning.rustStrength : 0f;
             float dust = tuning.dust && !input.sandless ? dustBasis * Clamp01(input.dryness) * Clamp01(input.heat) * dustShare * intact * tuning.dustStrength : 0f;
-            float ivy = tuning.ivy ? mossBasis * held * Clamp01(input.warmth) * Climate.IvyShare(wet, input.heat) * (1f - Clamp01(input.winter)) * IvyPart * mossShare * intact * tuning.ivyStrength : 0f;
+            float ivy = tuning.ivy && !input.underground ? bases.ivy * held * Clamp01(input.warmth) * Climate.IvyShare(wet, input.heat) * (1f - Clamp01(input.winter)) * IvyPart * mossShare * intact * tuning.ivyStrength : 0f;
             return new Amounts(Amounts.FromUnit(moss), Amounts.FromUnit(grime), 0, Amounts.FromUnit(rust), Amounts.FromUnit(dust), Amounts.FromUnit(ivy));
         }
 
         internal static Amounts Compute(AmountInput input, Tuning tuning, PlacePast past, int since, int epochTick)
         {
+            if (past.holed) input.holed = true;
             int first = FirstChange(past, since);
             if (first < 0) return Compute(input, tuning);
             if (!tuning.enabled) return default(Amounts);
@@ -191,14 +218,14 @@ namespace Weathering.Core
             if (cap <= 0f) return default(Amounts);
             int from = Math.Min(past.TickAt(first), epochTick);
             byte was = past.BeforeAt(first);
-            Bases bases = CellStates.IsPlace(was) ? BasesOf(Earlier(input, epochTick - from, (Place)was), tuning, cap) : default(Bases);
+            Bases bases = CellStates.IsPlace(was) ? BasesOf(Earlier(input, epochTick - from, was), tuning, cap) : default(Bases);
             for (int i = first; i < past.count; i++)
             {
                 int begin = Math.Min(past.TickAt(i), epochTick);
                 int end = i + 1 < past.count ? Math.Min(past.TickAt(i + 1), epochTick) : epochTick;
-                byte state = i + 1 < past.count ? past.BeforeAt(i + 1) : (byte)input.place;
+                byte state = i + 1 < past.count ? past.BeforeAt(i + 1) : CellStates.Of(input.place, input.holed);
                 if (end <= begin || !CellStates.IsPlace(state)) continue;
-                bases = GrowOn(bases, input, (Place)state, tuning, cap, (end - begin) / (float)Schedule.TicksPerDay);
+                bases = GrowOn(bases, input, state, tuning, cap, (end - begin) / (float)Schedule.TicksPerDay);
             }
             return Finish(input, tuning, bases);
         }
@@ -224,33 +251,36 @@ namespace Weathering.Core
             return -1;
         }
 
-        private static AmountInput Earlier(AmountInput input, int ticks, Place place)
+        private static AmountInput Earlier(AmountInput input, int ticks, byte state)
         {
             float days = ticks > 0 ? ticks / (float)Schedule.TicksPerDay : 0f;
-            input.place = place;
+            input.place = CellStates.PlaceOf(state);
+            input.holed = CellStates.Holed(state);
             input.ageDays = input.ageDays > days ? input.ageDays - days : 0f;
             input.landedDays = input.landedDays > days ? input.landedDays - days : 0f;
             return input;
         }
 
-        private static Bases GrowOn(Bases bases, AmountInput input, Place place, Tuning tuning, float cap, float days)
+        private static Bases GrowOn(Bases bases, AmountInput input, byte state, Tuning tuning, float cap, float days)
         {
+            Place place = CellStates.PlaceOf(state);
             float vary = 1f - Variation + 2f * Variation * Hash.Unit(input.seed, 900);
             float scale = cap * vary;
             float growthCeiling = GrowthCeiling(input.owner, place), stainCeiling = StainCeiling(input.owner, place);
-            float share = GrowthShare(input.owner, place);
             float mossSpeed, grimeSpeed, rustSpeed, dustSpeed, rustShare, unused;
             MaterialRule.Split(input.material ? input.mossFactor : 1f, out mossSpeed, out unused);
             MaterialRule.Split(input.material ? input.grimeFactor : 1f, out grimeSpeed, out unused);
             MaterialRule.Split(input.rustFactor, out rustSpeed, out rustShare);
             MaterialRule.Split(input.material ? input.dustFactor : 1f, out dustSpeed, out unused);
             float placeSpeed = PlaceSpeed(place, tuning);
-            float stainRate = StainRate(input.owner, place) * placeSpeed;
+            float stainRate = StainRate(place) * placeSpeed;
             bool rusts = rustShare > 0f && !(input.airless && Places.Outdoors(place));
-            bases.moss = Grow(bases.moss, MossRate(input.owner, place) * mossSpeed * placeSpeed, days, tuning, scale, growthCeiling, share);
+            bases.moss = Grow(bases.moss, MossRate(place) * mossSpeed * placeSpeed, days, tuning, scale, growthCeiling, MossShare(place));
+            float light = IvyLight(place, CellStates.Holed(state));
+            if (light > 0f) bases.ivy = Grow(bases.ivy, mossSpeed * placeSpeed, days, tuning, scale, IvyCeiling(input.owner, place), light);
             bases.grime = Grow(bases.grime, stainRate * grimeSpeed, days, tuning, scale, stainCeiling, 1f);
             if (rusts) bases.rust = Grow(bases.rust, stainRate * rustSpeed, days, tuning, scale, stainCeiling, 1f);
-            bases.dust = Grow(bases.dust, DustRate(input.owner, place) * dustSpeed * placeSpeed, days, tuning, scale, growthCeiling, share);
+            bases.dust = Grow(bases.dust, DustRate(place) * dustSpeed * placeSpeed, days, tuning, scale, growthCeiling, 1f);
             return bases;
         }
 
@@ -324,12 +354,17 @@ namespace Weathering.Core
 
         internal const float PocketWetness = 0.5f;
 
-        internal static void Pocket(float temperature, out float wetness, out float warmth, out float dryness, out float heat, out float winter)
+        internal static float PocketWet(float above)
+        {
+            return above >= 0f ? Clamp01(above) : PocketWetness;
+        }
+
+        internal static void Pocket(float temperature, float above, out float wetness, out float warmth, out float dryness, out float heat, out float winter)
         {
             var year = new float[Months];
             for (int i = 0; i < Months; i++) year[i] = temperature;
             Read(0f, 0f, temperature, year, false, out wetness, out warmth, out dryness, out heat);
-            wetness = PocketWetness;
+            wetness = PocketWet(above);
             dryness = 0f;
             winter = 1f - WinterShare(year);
         }

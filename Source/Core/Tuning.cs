@@ -40,6 +40,8 @@ namespace Weathering.Core
 
         public bool floorSeams;
 
+        public bool keepIvy;
+
         public bool floorOwned = true;
         public bool floorOthers = true;
         public float floorAmount = 1f;

@@ -55,6 +55,7 @@ namespace Weathering.Host
             ApiBridge.LeaveOutFloors(settings.excludedFloors, settings.includedFloors, false);
             ApiBridge.KeepToOutline(settings.outlineOnly, false);
             MapFacts.RestoredTick = MapComponent_WeatheringUpkeep.RestoredTick;
+            MapFacts.IvyRestoredTick = MapComponent_WeatheringUpkeep.IvyRestoredTick;
             MapFacts.ShipOrigin = MapComponent_WeatheringUpkeep.ShipOrigin;
             MapFacts.ShipLanded = MapComponent_WeatheringUpkeep.ShipLanded;
             MapFacts.BridgeLaidTick = MapComponent_WeatheringUpkeep.BridgeLaidTick;
@@ -326,6 +327,7 @@ namespace Weathering.Host
             EffectTuning.beautyStrength = settings.effectBeautyStrength;
             EffectTuning.ivyBeauty = settings.effectIvyBeauty;
             EffectTuning.cleanStrength = settings.effectCleanStrength;
+            EffectTuning.start = Mathf.Clamp(settings.effectStart, 0f, EffectRule.MostStart);
             RimTalkBridge.Wanted = settings.rimTalkContext;
         }
 

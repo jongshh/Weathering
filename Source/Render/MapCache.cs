@@ -19,6 +19,7 @@ namespace Weathering.Render
             public AtlasLayout layout;
             public float pixelsPerCell;
             public bool mirrored;
+            public bool rim;
             public State state;
             public Texture2D map;
             public Material material;
@@ -141,6 +142,9 @@ namespace Weathering.Render
         private static readonly Dictionary<Texture2D, Entry> outlines = new Dictionary<Texture2D, Entry>();
         private static readonly Dictionary<Texture2D, Entry> pairs = new Dictionary<Texture2D, Entry>();
         private static readonly Dictionary<Texture2D, Entry> packedMaps = new Dictionary<Texture2D, Entry>();
+        private static readonly Dictionary<Texture2D, Entry> rimOutlines = new Dictionary<Texture2D, Entry>();
+        private static readonly Dictionary<Texture2D, Entry> rimPairs = new Dictionary<Texture2D, Entry>();
+        private static readonly Dictionary<Texture2D, Entry> rimPackedMaps = new Dictionary<Texture2D, Entry>();
         private static readonly Dictionary<Texture2D, Entry> seamMaps = new Dictionary<Texture2D, Entry>();
         private static readonly HashSet<Material> seamMaterials = new HashSet<Material>();
         private static readonly List<Page> pages = new List<Page>();
@@ -154,6 +158,7 @@ namespace Weathering.Render
         internal static int SentAgain;
         internal static bool PretendLost;
 
+        internal static int RimCount { get { return rimOutlines.Count + rimPairs.Count + rimPackedMaps.Count; } }
         internal static int PageCount { get { return pages.Count; } }
         internal static Texture2D PageTexture(int index) { return index >= 0 && index < pages.Count ? pages[index].texture : null; }
         internal static Material PageMaterial(int index) { return index >= 0 && index < pages.Count ? pages[index].material : null; }
@@ -170,6 +175,9 @@ namespace Weathering.Render
                 foreach (Entry entry in outlines.Values) yield return entry;
                 foreach (Entry entry in pairs.Values) yield return entry;
                 foreach (Entry entry in packedMaps.Values) yield return entry;
+                foreach (Entry entry in rimOutlines.Values) yield return entry;
+                foreach (Entry entry in rimPairs.Values) yield return entry;
+                foreach (Entry entry in rimPackedMaps.Values) yield return entry;
                 foreach (Entry entry in seamMaps.Values) yield return entry;
             }
         }
@@ -308,13 +316,15 @@ namespace Weathering.Render
             return material != null && seamMaterials.Contains(material);
         }
 
-        internal static Entry GetPacked(Texture2D source, AtlasLayout layout, float pixelsPerCell)
+        internal static Entry GetPacked(Texture2D source, AtlasLayout layout, float pixelsPerCell, bool rimOnly = false)
         {
+            bool rim = rimOnly && Tuning.Current.markStyle != 0;
+            Dictionary<Texture2D, Entry> kind = rim ? rimPackedMaps : packedMaps;
             Entry entry;
-            if (packedMaps.TryGetValue(source, out entry)) return entry;
-            entry = new Entry { source = source, layout = layout, pixelsPerCell = pixelsPerCell, packed = true, state = State.Queued };
+            if (kind.TryGetValue(source, out entry)) return entry;
+            entry = new Entry { source = source, layout = layout, pixelsPerCell = pixelsPerCell, packed = true, rim = rim, state = State.Queued };
             Called(entry);
-            packedMaps[source] = entry;
+            kind[source] = entry;
             Asking(entry);
             queued.Enqueue(entry);
             return entry;
@@ -329,12 +339,13 @@ namespace Weathering.Render
             entry.sourcePath = path;
         }
 
-        internal static Entry GetOutline(Texture2D source, AtlasLayout layout, float pixelsPerCell, bool mirrored = false)
+        internal static Entry GetOutline(Texture2D source, AtlasLayout layout, float pixelsPerCell, bool mirrored = false, bool rimOnly = false)
         {
-            Dictionary<Texture2D, Entry> kind = mirrored ? pairs : outlines;
+            bool rim = rimOnly && Tuning.Current.markStyle != 0;
+            Dictionary<Texture2D, Entry> kind = rim ? (mirrored ? rimPairs : rimOutlines) : mirrored ? pairs : outlines;
             Entry entry;
             if (kind.TryGetValue(source, out entry)) return entry;
-            entry = new Entry { source = source, layout = layout, pixelsPerCell = pixelsPerCell, mirrored = mirrored, state = State.Queued };
+            entry = new Entry { source = source, layout = layout, pixelsPerCell = pixelsPerCell, mirrored = mirrored, rim = rim, state = State.Queued };
             Called(entry);
             kind[source] = entry;
             Asking(entry);
@@ -345,10 +356,7 @@ namespace Weathering.Render
         internal static int CountOutline(State state)
         {
             int count = 0;
-            foreach (Entry entry in outlines.Values) if (entry.state == state) count++;
-            foreach (Entry entry in pairs.Values) if (entry.state == state) count++;
-            foreach (Entry entry in packedMaps.Values) if (entry.state == state) count++;
-            foreach (Entry entry in seamMaps.Values) if (entry.state == state) count++;
+            foreach (Entry entry in Entries) if (entry.state == state) count++;
             return count;
         }
 
@@ -611,7 +619,7 @@ namespace Weathering.Render
                 AtlasLayout shape = entry.layout;
                 float size = entry.pixelsPerCell;
                 bool pair = entry.mirrored, padded = entry.packed;
-                int style = Tuning.Current.markStyle;
+                int style = entry.rim ? 0 : Tuning.Current.markStyle;
                 entry.state = State.Working;
                 entry.job = Task.Run(() => KnownPicture(called, file, where, shape, size, pair, padded, style));
                 working.Add(entry);
@@ -636,7 +644,7 @@ namespace Weathering.Render
             bool border = entry.packed;
             bool seams = entry.seams;
             string identity = entry.identity, sourcePath = entry.sourcePath;
-            int marks = seams ? 0 : Tuning.Current.markStyle;
+            int marks = seams || entry.rim ? 0 : Tuning.Current.markStyle;
             entry.state = State.Working;
             lent = true;
             entry.job = Task.Run(() =>
@@ -1087,7 +1095,7 @@ namespace Weathering.Render
 
         private static bool SparePage()
         {
-            if (pagesRefused || pagesLost || packedMaps.Count == 0) return false;
+            if (pagesRefused || pagesLost || (packedMaps.Count == 0 && rimPackedMaps.Count == 0)) return false;
             int wanted = packer.Pages == 0 ? 1 : packer.RoomLeft ? packer.Pages : packer.Pages + 1;
             if (pages.Count >= wanted) return false;
             try
@@ -1164,23 +1172,29 @@ namespace Weathering.Render
         {
             pagesLost = true;
             PretendLost = false;
-            var gone = new List<Texture2D>();
-            foreach (KeyValuePair<Texture2D, Entry> pair in packedMaps)
-                if (pair.Value.onPage) gone.Add(pair.Key);
-            for (int i = 0; i < gone.Count; i++)
-            {
-                packedMaps[gone[i]].source = null;
-                packedMaps.Remove(gone[i]);
-            }
+            int again = TakeOffPages(packedMaps) + TakeOffPages(rimPackedMaps);
             OnPages = 0;
             LostVersion++;
             ReadyVersion++;
             if (pagesAltered)
                 Log.Warning("[Weathering] The mod's shared texture for weathering maps was put into another format on the GPU (as mods that compress textures to save graphics memory do), and copying onto it could lose the graphics device. "
-                    + gone.Count + " maps are made again and keep textures of their own until the game is closed (more draw calls, nothing else changes).");
+                    + again + " maps are made again and keep textures of their own until the game is closed (more draw calls, nothing else changes).");
             else
                 Log.Warning("[Weathering] The engine lost what was sent to the mod's shared texture for weathering maps (an upload that failed, as happens when graphics memory runs short). "
-                    + gone.Count + " maps are made again and keep textures of their own until the game is closed (more draw calls, nothing else changes).");
+                    + again + " maps are made again and keep textures of their own until the game is closed (more draw calls, nothing else changes).");
+        }
+
+        private static int TakeOffPages(Dictionary<Texture2D, Entry> kind)
+        {
+            var gone = new List<Texture2D>();
+            foreach (KeyValuePair<Texture2D, Entry> pair in kind)
+                if (pair.Value.onPage) gone.Add(pair.Key);
+            for (int i = 0; i < gone.Count; i++)
+            {
+                kind[gone[i]].source = null;
+                kind.Remove(gone[i]);
+            }
+            return gone.Count;
         }
 
         internal static void Retire(UnityEngine.Object item)
@@ -1193,6 +1207,9 @@ namespace Weathering.Render
             Drop(outlines);
             Drop(pairs);
             Drop(packedMaps);
+            Drop(rimOutlines);
+            Drop(rimPairs);
+            Drop(rimPackedMaps);
             Drop(seamMaps);
             seamMaterials.Clear();
             if (deleteFiles && floorsToo) preparing.Clear();

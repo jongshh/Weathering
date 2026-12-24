@@ -6,11 +6,28 @@ namespace Weathering.Core
     internal static class CellStates
     {
         internal const byte Covered = 4;
+        internal const byte SoilHoled = 5, IndoorHoled = 6;
         internal const byte Unknown = 255;
 
         internal static bool IsPlace(byte state)
         {
-            return state < Places.Count;
+            return state < Places.Count || Holed(state);
+        }
+
+        internal static bool Holed(byte state)
+        {
+            return state == SoilHoled || state == IndoorHoled;
+        }
+
+        internal static Place PlaceOf(byte state)
+        {
+            return state == SoilHoled ? Place.IndoorSoil : state == IndoorHoled ? Place.Indoor : (Place)state;
+        }
+
+        internal static byte Of(Place place, bool holed)
+        {
+            if (!holed || Places.Outdoors(place)) return (byte)place;
+            return place == Place.IndoorSoil ? SoilHoled : IndoorHoled;
         }
     }
 
@@ -21,6 +38,7 @@ namespace Weathering.Core
         public int count;
         public int tick0, tick1, tick2;
         public byte before0, before1, before2;
+        public bool holed;
 
         internal int TickAt(int i)
         {
@@ -53,7 +71,7 @@ namespace Weathering.Core
 
         internal bool Same(PlacePast other)
         {
-            if (count != other.count) return false;
+            if (count != other.count || holed != other.holed) return false;
             for (int i = 0; i < count; i++)
                 if (TickAt(i) != other.TickAt(i) || BeforeAt(i) != other.BeforeAt(i)) return false;
             return true;
@@ -78,7 +96,7 @@ namespace Weathering.Core
         {
             unchecked
             {
-                int hash = count;
+                int hash = holed ? count + 16 : count;
                 for (int i = 0; i < count; i++) hash = (hash * 31 + TickAt(i)) * 7 + BeforeAt(i);
                 return hash;
             }
@@ -98,14 +116,43 @@ namespace Weathering.Core
                     return past;
                 }
             }
-            if (past.count == Most)
+            if (past.count < Most)
             {
-                past.Put(0, past.tick1, past.before1);
-                past.Put(1, past.tick2, past.before2);
-                past.count--;
+                past.Put(past.count, tick, before);
+                past.count++;
+                return past;
             }
-            past.Put(past.count, tick, before);
-            past.count++;
+            long first = (long)past.tick1 - past.tick0, second = (long)past.tick2 - past.tick1, third = (long)tick - past.tick2;
+            if (first <= second && first <= third)
+            {
+                if (past.before0 == past.before2)
+                {
+                    past.Put(0, past.tick2, past.before2);
+                    past.Put(1, tick, before);
+                    past.count = 2;
+                }
+                else
+                {
+                    past.Put(0, past.tick1, past.before0);
+                    past.Put(1, past.tick2, past.before2);
+                    past.Put(2, tick, before);
+                }
+            }
+            else if (second <= third)
+            {
+                if (past.before1 == before)
+                {
+                    past.Put(1, tick, before);
+                    past.count = 2;
+                }
+                else
+                {
+                    past.Put(1, past.tick2, past.before1);
+                    past.Put(2, tick, before);
+                }
+            }
+            else if (past.before2 == now) past.count = 2;
+            else past.Put(2, tick, past.before2);
             return past;
         }
     }
@@ -178,6 +225,7 @@ namespace Weathering.Core
         internal void Put(int index, PlacePast past)
         {
             if (index < 0) return;
+            past.holed = false;
             if (past.count <= 0) cells.Remove(index);
             else cells[index] = past;
         }

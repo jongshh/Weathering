@@ -13,13 +13,15 @@ namespace Weathering.Render
     {
         private static byte Most(Amounts a, Amounts b)
         {
-            byte x = a.Most, y = b.Most;
+            bool ivyStays = Tuning.Current.keepIvy;
+            byte x = AutoRule.Drawn(a, ivyStays), y = AutoRule.Drawn(b, ivyStays);
             return x > y ? x : y;
         }
 
         private static byte Weighed(Amounts a, Amounts b)
         {
-            byte x = AutoRule.Weighed(a), y = AutoRule.Weighed(b);
+            bool ivyStays = Tuning.Current.keepIvy;
+            byte x = AutoRule.Weighed(a, ivyStays), y = AutoRule.Weighed(b, ivyStays);
             return x > y ? x : y;
         }
 
@@ -101,6 +103,7 @@ namespace Weathering.Render
             public Motion motion, upperMotion;
             public Material topOf, topOver;
             public int topReady;
+            public bool topRim;
             public float slide, upperSlide;
             public int group, upperGroup;
             public float topAngle;
@@ -175,14 +178,14 @@ namespace Weathering.Render
                     LookAt(thing, slot.door);
                     TurretTopPlane top;
                     if (slot.turret != null && Weatherable.HasTurretTop(thing) && TurretFacts.Top(slot.turret, out top))
-                        MapFor(top.material, Mathf.Max(0.01f, top.size * top.size), false);
+                        MapFor(thing, top.material, Mathf.Max(0.01f, top.size * top.size), false);
                     if (Weatherable.HasParts(thing))
                     {
                         turning.Clear();
                         SpinnerFacts.Planes(thing, turning);
                         Action<Building, List<MovingPlane>> told = Described.Planes;
                         if (told != null) told(thing, turning);
-                        for (int p = 0; p < turning.Count; p++) MapFor(turning[p].material, Mathf.Max(0.01f, turning[p].cells), false);
+                        for (int p = 0; p < turning.Count; p++) MapFor(thing, turning[p].material, Mathf.Max(0.01f, turning[p].cells), false);
                     }
                     asked++;
                 }
@@ -695,7 +698,7 @@ namespace Weathering.Render
                         if (thing.def.drawerType == DrawerType.RealtimeOnly) driver.Mark(id, false);
                         continue;
                     }
-                    if (lookedAgain && thing.def.drawerType == DrawerType.RealtimeOnly) driver.Mark(id, true);
+                    if (lookedAgain && thing.def.drawerType == DrawerType.RealtimeOnly && Most(amounts, other) >= Channel.MinVisible) driver.Mark(id, true);
                     if (door != null) doors++;
                     else things++;
                 }
@@ -752,13 +755,13 @@ namespace Weathering.Render
                         float panelWide, panelDeep;
                         Vector3 panelShift;
                         DoorFacts.PanelPlace(door, width, out panelWide, out panelDeep, out panelShift);
-                        look.panels = MapFor(graphic.MatAt(door.Rotation, door), Mathf.Max(0.01f, panelWide * panelDeep), true);
+                        look.panels = MapFor(door, graphic.MatAt(door.Rotation, door), Mathf.Max(0.01f, panelWide * panelDeep), true);
                         if (look.panels == null) look.complete = false;
                     }
                     Graphic upper = DoorFacts.UpperGraphic(door);
                     if (upper != null)
                     {
-                        look.upper = MapFor(upper.MatAt(door.Rotation, door), Mathf.Max(0.01f, size.x * width * size.z), true);
+                        look.upper = MapFor(door, upper.MatAt(door.Rotation, door), Mathf.Max(0.01f, size.x * width * size.z), true);
                         if (look.upper == null) look.complete = false;
                     }
                 }
@@ -774,7 +777,7 @@ namespace Weathering.Render
             {
                 DrawnPlane plane = scratch[p];
                 Vector2 drawSize = plane.graphic.drawSize;
-                Material over = MapFor(plane.graphic.MatAt(plane.rot, thing), Mathf.Max(0.01f, drawSize.x * drawSize.y), false);
+                Material over = MapFor(thing, plane.graphic.MatAt(plane.rot, thing), Mathf.Max(0.01f, drawSize.x * drawSize.y), false);
                 if (over == null) look.complete = false;
                 if (p == 0)
                 {
@@ -820,9 +823,11 @@ namespace Weathering.Render
             {
                 TurretTopPlane plane;
                 if (!TurretFacts.Top(turret, out plane)) return;
-                if ((object)slot.topOver == null || !ReferenceEquals(slot.topOf, plane.material) || slot.topReady != MapCache.ReadyVersion)
+                bool rim = OverlayMaterials.IsRimOnly(turret.def);
+                if ((object)slot.topOver == null || !ReferenceEquals(slot.topOf, plane.material) || slot.topReady != MapCache.ReadyVersion || slot.topRim != rim)
                 {
-                    slot.topOver = MapFor(plane.material, Mathf.Max(0.01f, plane.size * plane.size), false);
+                    slot.topRim = rim;
+                    slot.topOver = MapFor(turret, plane.material, Mathf.Max(0.01f, plane.size * plane.size), false);
                     slot.topOf = plane.material;
                     slot.topReady = MapCache.ReadyVersion;
                 }
@@ -856,7 +861,7 @@ namespace Weathering.Render
                 for (int i = 0; i < turning.Count; i++)
                 {
                     MovingPlane plane = turning[i];
-                    Material over = MapFor(plane.material, Mathf.Max(0.01f, plane.cells), false);
+                    Material over = MapFor(thing, plane.material, Mathf.Max(0.01f, plane.cells), false);
                     if (over == null) continue;
                     items.Add(new RealtimeItem { thing = thing, moving = true, free = plane, index = i, material = over, amounts = amounts, other = amounts, sides = sides, group = 1 });
                     spinners++;
@@ -914,12 +919,12 @@ namespace Weathering.Render
             return amounts;
         }
 
-        private static Material MapFor(Material main, float cells, bool pair)
+        private static Material MapFor(Thing of, Material main, float cells, bool pair)
         {
             var source = main != null ? main.mainTexture as Texture2D : null;
             if (source == null) return null;
             float pixelsPerCell = Mathf.Sqrt(source.width * (float)source.height / cells);
-            MapCache.Entry entry = MapCache.GetOutline(source, AtlasLayout.Single, pixelsPerCell, pair);
+            MapCache.Entry entry = MapCache.GetOutline(source, AtlasLayout.Single, pixelsPerCell, pair, OverlayMaterials.IsRimOnly(of.def));
             return entry.state == MapCache.State.Ready ? entry.over : null;
         }
     }

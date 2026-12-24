@@ -7,6 +7,7 @@ namespace Weathering.Core
         internal static bool bench, door, beauty, clean;
         internal static float benchStrength = 1f, doorStrength = 1f, beautyStrength = 1f, cleanStrength = 1f;
         internal static bool ivyBeauty;
+        internal static float start;
 
         internal static bool Rooms { get { return beauty || clean; } }
     }
@@ -32,6 +33,15 @@ namespace Weathering.Core
         {
             if (!(value > 0f)) return 0f;
             return value > 2f ? 2f : value;
+        }
+
+        internal const float MostStart = 0.9f;
+
+        internal static float Started(float amount, float start)
+        {
+            float a = Clamp01(amount), s = Clamp01(start);
+            if (s > MostStart) s = MostStart;
+            return a > s ? (a - s) / (1f - s) : 0f;
         }
 
         internal static float ForWall(float strength, bool wall)
